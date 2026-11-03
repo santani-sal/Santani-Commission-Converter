@@ -1,0 +1,316 @@
+import { useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle, ArrowDownToLine, ArrowRight, BookOpen, Calculator, Check, CheckCircle2,
+  ChevronLeft, ChevronRight, Clock3, FileCheck2, FileSpreadsheet, FileUp, FolderOpen,
+  History, House, LockKeyhole, Menu, Search, ShieldCheck, Sparkles, UploadCloud, Wallet,
+  X, Zap,
+} from 'lucide-react';
+import AnimeMascot from './components/AnimeMascot.jsx';
+import { parseAccurateOnlyFile } from './engines/accurateOnlyParser.js';
+import { exportCommissionWorkbook } from './engines/excelExporter.js';
+
+const rupiah = (value) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(Number(value || 0));
+const number = (value) => new Intl.NumberFormat('id-ID').format(Number(value || 0));
+const dateText = (value) => value ? new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }).format(value) : '—';
+const statusMeta = {
+  eligible: { label: 'Lunas ≤ 70 hari', tone: 'good' },
+  azalea: { label: 'Azalea · pengecualian', tone: 'special' },
+  late: { label: 'Lunas > 70 hari', tone: 'late' },
+  unpaid: { label: 'Belum lunas', tone: 'muted' },
+  review: { label: 'Perlu review', tone: 'review' },
+};
+
+function StatusPill({ status }) {
+  const meta = statusMeta[status] || statusMeta.review;
+  return <span className={`status-pill ${meta.tone}`}><i />{meta.label}</span>;
+}
+
+function getDefaultName(fileName = '') {
+  const stripped = fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+  const months = /\b(JANUARI|JAN|FEBRUARI|FEB|MARET|MAR|APRIL|APR|MEI|MAY|JUNI|JUN|JULI|JUL|AGUSTUS|AGU|SEP(?:TEMBER)?|OKT(?:OBER)?|NOV(?:EMBER)?|DES(?:EMBER)?)\b.*$/i;
+  const candidate = stripped.replace(months, '').replace(/\b20\d{2}\b/g, '').replace(/\b(LAPORAN|PENJUALAN|KOMISI|ACCURATE|EXPORT|CONTOH)\b/ig, '').replace(/[()0-9]+/g, ' ').replace(/[ _-]+/g, ' ').trim();
+  return candidate.length >= 3 ? candidate : '';
+}
+
+function JapanScenery() {
+  return (
+    <div className="japan-scenery" aria-hidden="true">
+      <div className="scenery-cloud cloud-one" />
+      <div className="scenery-cloud cloud-two" />
+      <svg className="fuji-art" viewBox="0 0 300 110" fill="none">
+        <path d="M20 104 108 21l18 18 20-27 18 29 18-16 100 79H20Z" fill="#D6EAF4" />
+        <path d="m108 21 18 18 20-27 18 29 18-16-18 8-18-12-20 19-18-9Z" fill="#fff" />
+        <path d="M20 104h280" stroke="#B4D7E5" strokeWidth="3" />
+        <path d="M56 104c30-16 56-18 87-9 37-12 74-7 109 9" stroke="#A8CDB7" strokeWidth="4" />
+      </svg>
+      <svg className="torii-art" viewBox="0 0 90 100" fill="none">
+        <path d="M10 15h70M5 23h80M19 23l7 67m38-67-7 67M24 54h42M28 65h34" stroke="#C4473B" strokeWidth="7" strokeLinecap="round" />
+        <path d="M16 14c16-7 42-7 58 0" stroke="#9B332C" strokeWidth="5" strokeLinecap="round" />
+      </svg>
+      <span className="petal petal-one">✿</span><span className="petal petal-two">✿</span><span className="petal petal-three">✧</span><span className="petal petal-four">✿</span>
+    </div>
+  );
+}
+
+export default function App() {
+  const fileInput = useRef(null);
+  const [file, setFile] = useState(null);
+  const [salesName, setSalesName] = useState('');
+  const [parsedData, setParsedData] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [dragActive, setDragActive] = useState(false);
+  const [activeTab, setActiveTab] = useState('detail');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [acknowledgeReview, setAcknowledgeReview] = useState(false);
+  const [singleSalesConfirmed, setSingleSalesConfirmed] = useState(false);
+  const [mobileMenu, setMobileMenu] = useState(false);
+  const [success, setSuccess] = useState('');
+
+  const data = useMemo(() => parsedData ? { ...parsedData, salesName: salesName.trim() || parsedData.salesName || 'Nama sales belum diisi' } : null, [parsedData, salesName]);
+  const detailRows = useMemo(() => data?.eligibleInvoices.flatMap((invoice) => invoice.products.map((product) => ({
+    invoiceNo: invoice.invoiceNo, invoiceDate: invoice.invoiceDate, customerName: invoice.customerName,
+    productName: product.name, totalPrice: product.totalPrice, rate: product.rate, commission: product.commission,
+    daysToPay: invoice.eligibility.daysToPay, status: invoice.eligibility.status,
+  }))) || [], [data]);
+  const invoiceRows = data?.invoices || [];
+  const isNameReady = Boolean(salesName.trim() || parsedData?.salesName);
+  const canDownload = Boolean(data && isNameReady && data.criticalIssueCount === 0);
+  const pageSize = 8;
+  const visibleRows = useMemo(() => {
+    const base = activeTab === 'detail' ? detailRows : invoiceRows;
+    const query = search.trim().toLowerCase();
+    const filtered = query ? base.filter((row) => [row.invoiceNo, row.customerName, row.productName, row.name].some((value) => String(value || '').toLowerCase().includes(query))) : base;
+    return { filtered, pageRows: filtered.slice((page - 1) * pageSize, page * pageSize) };
+  }, [activeTab, detailRows, invoiceRows, search, page]);
+  const totalPages = Math.max(1, Math.ceil(visibleRows.filtered.length / pageSize));
+
+  function selectFile(nextFile) {
+    if (!nextFile) return;
+    setFile(null); setParsedData(null); setError(''); setSuccess(''); setAcknowledgeReview(false); setSingleSalesConfirmed(false); setPage(1); setSalesName('');
+    if (!/\.(csv|xlsx|xls)$/i.test(nextFile.name)) {
+      setError('Format file belum didukung. Pilih CSV, XLSX, atau XLS dari Accurate.');
+      if (fileInput.current) fileInput.current.value = '';
+      return;
+    }
+    if (nextFile.size > 50 * 1024 * 1024) {
+      setError('Ukuran file maksimal 50 MB. Export Accurate ini terlalu besar untuk diproses pada browser.');
+      if (fileInput.current) fileInput.current.value = '';
+      return;
+    }
+    setFile(nextFile);
+    setSalesName(getDefaultName(nextFile.name));
+  }
+
+  async function processFile() {
+    if (!file) { setError('Pilih file export Accurate terlebih dahulu.'); return; }
+    if (!singleSalesConfirmed) { setError('Konfirmasi bahwa file Accurate sudah difilter khusus untuk satu sales.'); return; }
+    setBusy(true); setError(''); setSuccess(''); setParsedData(null); setAcknowledgeReview(false);
+    try {
+      const result = await parseAccurateOnlyFile(file);
+      setParsedData(result);
+      if (!salesName.trim() && result.salesName) setSalesName(result.salesName);
+      setActiveTab('detail'); setPage(1); setSearch('');
+      setSuccess(`Berhasil membaca ${number(result.totalInvoices)} invoice dan ${number(result.totalProductLines)} baris barang. Periksa catatan validasi sebelum download.`);
+    } catch (exception) {
+      setError(exception.message || 'File tidak dapat dibaca. Periksa format export Accurate.');
+    } finally { setBusy(false); }
+  }
+
+  async function downloadWorkbook() {
+    if (!data || (data.criticalIssueCount > 0 && !acknowledgeReview)) return;
+    setBusy(true); setError('');
+    try {
+      const buffer = await exportCommissionWorkbook(data);
+      const url = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      const safeName = data.salesName.replace(/[^a-z0-9_-]+/gi, '_').replace(/^_+|_+$/g, '');
+      const periodSlug = data.period.label.replace(/\s+/g, '_');
+      anchor.download = `KOMISI_${safeName}_${periodSlug}.xlsx`;
+      document.body.appendChild(anchor); anchor.click(); anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setSuccess('Laporan Excel berhasil dibuat. Periksa Sheet3 untuk catatan validasi.');
+    } catch (exception) {
+      setError(exception.message || 'Gagal membuat Excel.');
+    } finally { setBusy(false); }
+  }
+
+  function resetAll() {
+    setFile(null); setParsedData(null); setSalesName(''); setError(''); setSuccess(''); setSearch(''); setAcknowledgeReview(false); setSingleSalesConfirmed(false); setPage(1);
+    if (fileInput.current) fileInput.current.value = '';
+  }
+
+  function handleDrop(event) {
+    event.preventDefault(); setDragActive(false);
+    const dropped = event.dataTransfer.files?.[0];
+    if (dropped) selectFile(dropped);
+  }
+
+  const counts = data ? {
+    eligible: data.invoices.filter((x) => x.eligibility.status === 'eligible').length,
+    azalea: data.invoices.filter((x) => x.eligibility.status === 'azalea').length,
+    late: data.invoices.filter((x) => x.eligibility.status === 'late').length,
+    unpaid: data.invoices.filter((x) => x.eligibility.status === 'unpaid').length,
+    review: data.reviewInvoices.length,
+  } : { eligible: 0, azalea: 0, late: 0, unpaid: 0, review: 0 };
+  const rateSummary = data ? [
+    { rate: '0,20%', lines: data.normalProductLines, goods: data.eligibleInvoices.flatMap((x) => x.products).filter((x) => x.rate === 0.002).reduce((s, x) => s + x.totalPrice, 0), commission: data.eligibleInvoices.flatMap((x) => x.products).filter((x) => x.rate === 0.002).reduce((s, x) => s + x.commission, 0), tone: 'normal' },
+    { rate: '0,05%', lines: data.specialProductLines, goods: data.eligibleInvoices.flatMap((x) => x.products).filter((x) => x.rate === 0.0005).reduce((s, x) => s + x.totalPrice, 0), commission: data.eligibleInvoices.flatMap((x) => x.products).filter((x) => x.rate === 0.0005).reduce((s, x) => s + x.commission, 0), tone: 'special' },
+  ] : [];
+  const statusTotal = data?.totalInvoices || 0;
+  const donutParts = [counts.eligible, counts.azalea, counts.late, counts.unpaid, counts.review];
+  const donutColors = ['#24a35d', '#9c78db', '#f2ad33', '#b8c5c2', '#ed6a67'];
+  let donutCursor = 0;
+  const donutGradient = data ? `conic-gradient(${donutParts.map((value, index) => { const start = donutCursor; donutCursor += statusTotal ? value / statusTotal * 100 : 0; return `${donutColors[index]} ${start}% ${donutCursor}%`; }).join(', ')})` : 'conic-gradient(#e8efea 0 100%)';
+
+  return (
+    <div className="app-shell">
+      <aside className={`sidebar ${mobileMenu ? 'sidebar-open' : ''}`}>
+        <div className="sidebar-brand">
+          <div className="brand-mark"><img src={`${import.meta.env.BASE_URL}logo-santani.png`} alt="Logo Santani" /></div>
+          <div className="brand-copy"><strong>Santani</strong><span>Agro Lestari</span></div>
+          <button className="mobile-close" onClick={() => setMobileMenu(false)} aria-label="Tutup menu"><X size={20}/></button>
+        </div>
+        <div className="side-caption">MENU UTAMA</div>
+        <nav className="side-nav">
+          <a className="active" href="#beranda" onClick={() => setMobileMenu(false)}><span><House size={19}/></span>Beranda</a>
+          <a href="#upload" onClick={() => setMobileMenu(false)}><span><Calculator size={19}/></span>Hitung Komisi</a>
+          <a href="#hasil" onClick={() => setMobileMenu(false)}><span><History size={19}/></span>Hasil Perhitungan</a>
+          <a href="#aturan" onClick={() => setMobileMenu(false)}><span><BookOpen size={19}/></span>Aturan Komisi</a>
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="sidebar-speech"><span className="speech-kicker">Ayo hitung komisi!</span><b>Satu file dari Accurate, langsung beres.</b><span>Semangat! ✨</span></div>
+          <div className="sidebar-mascot-wrap"><AnimeMascot small/><span className="mascot-note">Ganbatte!</span></div>
+          <div className="privacy-note"><LockKeyhole size={15}/><span>File diproses di perangkat ini, tidak dikirim ke server.</span></div>
+          <span className="version">SANTANI TOOLS · v0.4.3</span>
+        </div>
+      </aside>
+
+      {mobileMenu && <button className="mobile-scrim" onClick={() => setMobileMenu(false)} aria-label="Tutup menu" />}
+
+      <main className="main-content" id="beranda">
+        <header className="topbar">
+          <button className="mobile-menu" onClick={() => setMobileMenu(true)} aria-label="Buka menu"><Menu size={21}/></button>
+          <div className="mobile-brand"><img src={`${import.meta.env.BASE_URL}logo-santani.png`} alt="Logo Santani" /><b>Santani Commission</b></div>
+          <div className="topbar-brand">
+            <img src={`${import.meta.env.BASE_URL}logo-santani.png`} alt="Logo Santani" />
+            <div><strong>Santani Commission Converter</strong><span>Hitung Komisi Sales Otomatis dari Export Accurate</span></div>
+          </div>
+          <div className="topbar-right"><span className="secure-badge"><ShieldCheck size={15}/> Data aman · lokal</span><div className="user-avatar">AR</div><div className="user-label"><b>AR Santani</b><span>Finance & Administration</span></div><ChevronRight className="profile-chevron" size={16}/></div>
+          <JapanScenery />
+        </header>
+
+        <section className="welcome-rules-row">
+          <div className="welcome-card">
+            <div className="welcome-character"><AnimeMascot/><span className="character-spark character-spark-one">✦</span><span className="character-spark character-spark-two">✧</span></div>
+            <div className="welcome-copy">
+              <span className="eyebrow"><Sparkles size={14}/> SANTANI FINANCE WORKSPACE</span>
+              <h1>Halo, Tim Santani! <span className="wave">👋</span></h1>
+              <p>Siap hitung komisi sales hari ini? Cukup upload <b>satu file export Accurate</b>. Axiom akan membaca invoice, memeriksa pelunasan, dan menghitung komisi per barang secara otomatis.</p>
+              <div className="welcome-chips"><span><Check size={14}/> Satu file saja</span><span><Check size={14}/> Hitung otomatis</span><span><Check size={14}/> CSV / XLSX</span></div>
+            </div>
+            <div className="hero-speech"><span>Yuk, hitung komisi sales lebih cepat! 🌸</span></div>
+          </div>
+          <aside className="rules-card" id="aturan">
+            <div className="rules-card-title"><span className="bulb-icon">💡</span><div><span className="eyebrow">ATURAN OTOMATIS</span><h2>Aturan perhitungan komisi</h2></div></div>
+            <div className="rules-checklist">
+              <div><CheckCircle2/><b>Tarif 0,05%</b><span>SULPHOS 27, AMMONIUM CHLORIDA (UREON), ZA Cina, KCL, TSP.</span></div>
+              <div><CheckCircle2/><b>Tarif 0,20%</b><span>Produk lainnya.</span></div>
+              <div><CheckCircle2/><b>Lunas maksimal 70 hari</b><span>Dihitung dari tanggal invoice hingga tanggal pelunasan.</span></div>
+              <div><CheckCircle2/><b>Pengecualian Azalea</b><span>Tetap dihitung meskipun lunas lebih dari 70 hari.</span></div>
+            </div>
+            <div className="rules-card-cat"><span className="cat-face">🐱</span><span>Meow! Pastikan data invoice lengkap, ya.</span></div>
+          </aside>
+        </section>
+
+        <section className="stepper" aria-label="Tahapan proses">
+          <div className={`step-card ${file ? 'step-done' : 'step-active'}`}><span className="step-number">{file ? <Check size={18}/> : '1'}</span><span className="step-icon blue"><UploadCloud size={34}/></span><div><b>Upload file Accurate</b><small>CSV atau XLSX</small></div></div>
+          <ChevronRight className="step-arrow" size={27}/>
+          <div className={`step-card ${parsedData ? 'step-done' : ''}`}><span className="step-number purple">{parsedData ? <Check size={18}/> : '2'}</span><span className="step-icon purple"><Zap size={32}/></span><div><b>Proses & hitung komisi</b><small>Baca data dan validasi</small></div></div>
+          <ChevronRight className="step-arrow" size={27}/>
+          <div className={`step-card ${canDownload ? 'step-done' : ''}`}><span className="step-number">{canDownload ? <Check size={18}/> : '3'}</span><span className="step-icon green"><FileSpreadsheet size={34}/></span><div><b>Download laporan</b><small>Excel · 3 sheet</small></div></div>
+        </section>
+
+        <div className="workspace-grid">
+          <section className="upload-card" id="upload">
+            <div className="section-heading"><div><span className="eyebrow">LANGKAH 1</span><h2>Upload file Accurate</h2><p>Ambil satu export penjualan yang sudah difilter untuk satu sales.</p></div><span className="heading-sticker"><FileUp size={22}/></span></div>
+            <div className={`dropzone ${dragActive ? 'drag-active' : ''} ${file ? 'has-file' : ''}`} onDragOver={(e) => { e.preventDefault(); setDragActive(true); }} onDragLeave={() => setDragActive(false)} onDrop={handleDrop}>
+              <div className="upload-cloud"><UploadCloud size={47}/></div>
+              <b>{file ? file.name : 'Drag & drop file Accurate di sini'}</b>
+              <span>{file ? `${(file.size / 1024 / 1024).toFixed(2)} MB · Siap diproses` : 'atau klik tombol di bawah untuk memilih file'}</span>
+              <button className="button button-green upload-pick" type="button" onClick={() => fileInput.current?.click()}><FolderOpen size={18}/>{file ? 'Ganti File' : 'Pilih File Accurate'}</button>
+              <input ref={fileInput} type="file" accept=".csv,.xlsx,.xls" onChange={(e) => selectFile(e.target.files?.[0] || null)} />
+              <small>Format .CSV, .XLSX, atau .XLS · Maksimal 50 MB</small>
+            </div>
+            {file && <div className="selected-file"><span className="selected-file-icon"><FileSpreadsheet size={24}/></span><div><b>{file.name}</b><small>{(file.size / 1024 / 1024).toFixed(2)} MB · File siap diproses</small></div><CheckCircle2 className="selected-check" size={21}/><button onClick={resetAll} aria-label="Hapus file"><X size={17}/></button></div>}
+            <div className="sales-field"><label htmlFor="sales-name">Nama sales</label><input id="sales-name" value={salesName} onChange={(e) => setSalesName(e.target.value)} placeholder="Contoh: IRWANTO" maxLength={60}/><small>Otomatis dibaca dari nama file jika tersedia. Silakan koreksi jika perlu.</small></div>
+            <label className="sales-confirm"><input type="checkbox" checked={singleSalesConfirmed} onChange={(e) => setSingleSalesConfirmed(e.target.checked)}/><span><b>File ini hanya berisi transaksi satu sales.</b><small>Export Accurate contoh belum memiliki kolom nama sales. Pastikan sudah difilter untuk satu sales, bukan gabungan.</small></span></label>
+            <div className="privacy-line"><LockKeyhole size={14}/><span>Privat · file hanya diproses di browser</span></div>
+            <button className="button button-primary process-button" onClick={processFile} disabled={!file || busy || !singleSalesConfirmed}>
+              {busy ? <><span className="button-spinner"/> Sedang memproses...</> : <>🚀 Proses perhitungan komisi <ArrowRight size={18}/></>}
+            </button>
+            {error && <div className="alert alert-error"><AlertCircle size={18}/><span>{error}</span></div>}
+            {success && <div className="alert alert-success"><CheckCircle2 size={18}/><span>{success}</span></div>}
+          </section>
+
+          <section className="analysis-card" id="hasil">
+            <div className="analysis-heading"><div><span className="eyebrow">LANGKAH 2 · HASIL ANALISIS</span><h2>Hasil perhitungan</h2><p>{data ? `${data.salesName} · ${data.period.label}` : 'Ringkasan akan muncul setelah file Accurate diproses.'}</p></div><span className={`analysis-status ${data ? 'ready' : ''}`}>{data ? <><CheckCircle2 size={15}/> Proses selesai</> : <><Clock3 size={15}/> Menunggu file</>}</span></div>
+            <div className="kpi-grid">
+              <div className="kpi-card blue"><span className="kpi-icon"><FileSpreadsheet size={21}/></span><div><b>{data ? number(data.totalInvoices) : '—'}</b><small>Total invoice</small></div></div>
+              <div className="kpi-card green"><span className="kpi-icon"><CheckCircle2 size={22}/></span><div><b>{data ? number(data.eligibleInvoices.length) : '—'}</b><small>Invoice eligible</small></div></div>
+              <div className="kpi-card amber"><span className="kpi-icon"><FileCheck2 size={21}/></span><div><b>{data ? number(data.eligibleProductLines) : '—'}</b><small>Baris barang eligible</small></div></div>
+              <div className="kpi-card violet"><span className="kpi-icon"><Wallet size={22}/></span><div><b className="money-kpi">{data ? rupiah(data.totalCommission) : '—'}</b><small>Total komisi sementara</small></div></div>
+            </div>
+
+            <div className="analysis-lower">
+              <div className="rate-summary">
+                <div className="subsection-heading"><h3><span className="mini-leaf">✿</span> Rincian komisi per tarif</h3><small>Dasar perhitungan: Total Harga tiap barang</small></div>
+                <div className="rate-table-wrap"><table className="rate-table"><thead><tr><th>Tarif</th><th>Jumlah baris</th><th>Nilai barang</th><th>Total komisi</th></tr></thead><tbody>
+                  {(data ? rateSummary : [{ rate: '0,20%', lines: null, goods: null, commission: null, tone: 'normal' }, { rate: '0,05%', lines: null, goods: null, commission: null, tone: 'special' }]).map((row) => <tr key={row.rate}><td><span className={`rate-dot ${row.tone}`}>{row.rate}</span></td><td>{row.lines === null ? '—' : number(row.lines)}</td><td>{row.goods === null ? '—' : rupiah(row.goods)}</td><td className="money-cell">{row.commission === null ? '—' : rupiah(row.commission)}</td></tr>)}
+                  <tr className="rate-total"><td>Total</td><td>{data ? number(data.eligibleProductLines) : '—'}</td><td>{data ? rupiah(data.totalEligibleGoods) : '—'}</td><td>{data ? rupiah(data.totalCommission) : '—'}</td></tr>
+                </tbody></table></div>
+                {!data && <div className="empty-hint"><Sparkles size={16}/> Upload export Accurate untuk melihat rincian komisi.</div>}
+              </div>
+              <div className="invoice-status-card">
+                <div className="subsection-heading"><h3><span className="mini-leaf">✿</span> Status invoice</h3><small>{data ? `${number(statusTotal)} invoice` : 'Menunggu data'}</small></div>
+                <div className="donut-area"><div className="donut-chart" style={{ background: donutGradient }}><div><b>{data ? number(statusTotal) : '—'}</b><small>Invoice</small></div></div><div className="donut-legend">
+                  {[["Eligible ≤70 hari", counts.eligible, 'green'], ['Azalea >70 hari', counts.azalea, 'purple'], ['Terlambat >70 hari', counts.late, 'amber'], ['Belum lunas', counts.unpaid, 'gray'], ['Perlu review', counts.review, 'red']].map(([label, count, tone]) => <div key={label}><i className={`legend-dot ${tone}`}/><span>{label}</span><b>{data ? number(count) : '—'}</b></div>)}
+                </div></div>
+              </div>
+            </div>
+            {data && data.warnings.length > 0 && <div className="validation-card"><div className="validation-title"><AlertCircle size={19}/><div><b>Catatan validasi sebelum laporan final</b><small>Periksa data ini, jangan mengira-ngira nilai yang belum pasti.</small></div></div><ul>{data.warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul></div>}
+            {!data && <div className="analysis-placeholder"><div className="placeholder-illustration"><FileSpreadsheet size={28}/><Sparkles size={15}/></div><div><b>Belum ada hasil perhitungan</b><span>Setelah file Accurate diproses, angka ringkasan, status invoice, dan rincian tarif akan muncul di sini.</span></div></div>}
+          </section>
+        </div>
+
+        {data && <section className="detail-panel">
+          <div className="detail-toolbar"><div><span className="eyebrow">LANGKAH 2 · RINCIAN DATA</span><h2>Detail perhitungan komisi</h2><p>Telusuri per barang atau lihat status pembayaran per invoice.</p></div><label className="search-box"><Search size={17}/><input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Cari invoice, pelanggan, barang..."/></label></div>
+          <div className="tabs"><button className={activeTab === 'detail' ? 'selected' : ''} onClick={() => { setActiveTab('detail'); setPage(1); }}><ListTabIcon/>Komisi per barang <span>{number(detailRows.length)}</span></button><button className={activeTab === 'invoice' ? 'selected' : ''} onClick={() => { setActiveTab('invoice'); setPage(1); }}><FileSpreadsheet size={16}/>Status per invoice <span>{number(invoiceRows.length)}</span></button></div>
+          <div className="table-scroll">
+            {activeTab === 'detail' ? <table className="detail-table"><thead><tr><th>No. Faktur</th><th>Tgl Invoice</th><th>Pelanggan</th><th>Nama Barang</th><th>Total Harga</th><th>Tarif</th><th>Komisi</th><th>Hari</th></tr></thead><tbody>
+              {visibleRows.pageRows.map((row, index) => <tr key={`${row.invoiceNo}-${index}`}><td className="mono">{row.invoiceNo}</td><td>{dateText(row.invoiceDate)}</td><td>{row.customerName}</td><td className="product-cell">{row.productName}</td><td className="numeric">{rupiah(row.totalPrice)}</td><td><span className={`rate-dot ${row.rate === 0.0005 ? 'special' : 'normal'}`}>{(row.rate * 100).toFixed(2).replace('.', ',')}%</span></td><td className="numeric strong-number">{rupiah(row.commission)}</td><td>{row.daysToPay ?? 'Azalea'}</td></tr>)}
+            </tbody></table> : <table className="detail-table"><thead><tr><th>No. Faktur</th><th>Tgl Invoice</th><th>Pelanggan</th><th>Nilai Faktur</th><th>Pembayaran</th><th>Tgl Pelunasan</th><th>Hari</th><th>Status</th></tr></thead><tbody>
+              {visibleRows.pageRows.map((row) => <tr key={row.invoiceNo}><td className="mono">{row.invoiceNo}</td><td>{dateText(row.invoiceDate)}</td><td>{row.customerName}</td><td className="numeric">{rupiah(row.invoiceValue)}</td><td className="numeric">{rupiah(row.payment)}</td><td>{dateText(row.paymentDate)}</td><td>{row.eligibility.daysToPay ?? '—'}</td><td><StatusPill status={row.eligibility.status}/></td></tr>)}
+            </tbody></table>}
+            {visibleRows.pageRows.length === 0 && <div className="empty-state">Tidak ada data yang cocok dengan pencarian.</div>}
+          </div>
+          <div className="table-footer"><span>Menampilkan {visibleRows.filtered.length ? (page - 1) * pageSize + 1 : 0}–{Math.min(page * pageSize, visibleRows.filtered.length)} dari {number(visibleRows.filtered.length)} data</span><div><button disabled={page <= 1} onClick={() => setPage((p) => p - 1)}><ChevronLeft size={15}/> Sebelumnya</button><span>Halaman {page} / {totalPages}</span><button disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>Berikutnya <ChevronRight size={15}/></button></div></div>
+        </section>}
+
+        <section className="download-strip" id="panduan">
+          <div className="download-strip-icon"><ArrowDownToLine size={24}/></div><div className="download-strip-copy"><b>{data ? 'Laporan siap disiapkan?' : 'Satu upload, komisi langsung jadi!'}</b><span>{data ? 'Excel berisi detail komisi, rekapitulasi, dan validasi invoice.' : 'Upload export Accurate, periksa hasilnya, lalu unduh Excel 3 sheet.'}</span></div>
+          <div className="download-strip-actions">
+            {data && data.criticalIssueCount > 0 && <label className="ack-check"><input type="checkbox" checked={acknowledgeReview} onChange={(e) => setAcknowledgeReview(e.target.checked)}/><span>Saya memahami invoice yang perlu review akan ditandai dan tidak dihitung.</span></label>}
+            <button className="button button-primary download-button" onClick={downloadWorkbook} disabled={!data || !isNameReady || (data.criticalIssueCount > 0 && !acknowledgeReview) || busy}><FileSpreadsheet size={18}/> Download laporan Excel <ArrowRight size={17}/></button>
+          </div>
+        </section>
+
+        <footer className="footer"><span>© 2026 Santani Agro Lestari · Commission Converter</span><span><LockKeyhole size={13}/> Data transaksi tidak diunggah ke server</span></footer>
+      </main>
+    </div>
+  );
+}
+
+function ListTabIcon() { return <span className="tab-icon-bars">☷</span>; }

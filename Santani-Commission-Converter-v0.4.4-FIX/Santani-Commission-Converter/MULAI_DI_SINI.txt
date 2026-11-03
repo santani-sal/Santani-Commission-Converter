@@ -1,0 +1,20 @@
+SANTANI COMMISSION CONVERTER v0.4.4
+
+UNTUK MELIHAT DESAIN (TANPA INSTALL):
+1. Ekstrak seluruh ZIP terlebih dahulu.
+2. Buka file BUKA_PREVIEW_OFFLINE.html.
+   File ini mandiri; logo, maskot, dan CSS sudah tertanam di dalamnya.
+
+UNTUK MENJALANKAN APLIKASI REACT YANG SEBENARNYA:
+1. Install Node.js versi LTS.
+2. Buka Terminal / Command Prompt di folder Santani-Commission-Converter.
+3. Jalankan: npm install
+4. Jalankan: npm run dev
+5. Buka alamat localhost yang ditampilkan Vite (biasanya http://localhost:5173).
+
+PENTING:
+- Jangan membuka index.html untuk menjalankan aplikasi dengan klik dua kali.
+  Jika dibuka langsung, halaman akan menampilkan petunjuk cara menjalankan.
+- preview.html dan BUKA_PREVIEW_OFFLINE.html hanya untuk melihat desain, bukan memproses transaksi.
+- Jangan mengunggah file transaksi pelanggan ke repository publik.
+- Build produksi belum diverifikasi di lingkungan penyusunan paket.
