@@ -16,6 +16,15 @@ export function calculateCommission(totalPrice, productName) {
   return { rate, amount: Math.round(Number(totalPrice || 0) * rate) };
 }
 
+export function getPaidDiscountRatio(invoiceValue, payment, itemTotal) {
+  const grossTotal = Number(itemTotal || 0);
+  const netInvoice = Number(invoiceValue || 0);
+  const paidAmount = Number(payment || 0);
+  if (grossTotal <= 0 || netInvoice <= 0 || paidAmount <= 0) return 1;
+  const paidBasis = Math.min(paidAmount, netInvoice);
+  return paidBasis < grossTotal ? paidBasis / grossTotal : 1;
+}
+
 export function evaluateInvoice(invoice) {
   const invoiceValue = Number(invoice.invoiceValue || 0);
   const payment = Number(invoice.payment || 0);
