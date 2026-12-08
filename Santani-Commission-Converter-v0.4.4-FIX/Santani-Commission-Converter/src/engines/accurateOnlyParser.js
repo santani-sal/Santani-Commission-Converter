@@ -199,7 +199,7 @@ export async function parseAccurateOnlyFile(file) {
         ? { ...paymentEligibility, status: 'review', eligible: false, reason: 'Rincian barang atau harga per barang belum lengkap' }
         : paymentEligibility;
     const itemTotal = invoice.products.reduce((sum, product) => sum + (product.totalPrice || 0), 0);
-    const discountRatio = getPaidDiscountRatio(invoice.invoiceValue, invoice.payment, itemTotal);
+    const discountRatio = getPaidDiscountRatio(invoice.invoiceValue, itemTotal);
     const products = invoice.products.map((product) => {
       const grossPrice = product.totalPrice;
       const adjustedPrice = product.hasPrice ? Math.round(grossPrice * discountRatio) : null;
@@ -266,4 +266,4 @@ export async function parseAccurateOnlyFile(file) {
     criticalIssueCount: new Set(criticalIssues).size,
     warnings,
   };
-      }
+                                   }
