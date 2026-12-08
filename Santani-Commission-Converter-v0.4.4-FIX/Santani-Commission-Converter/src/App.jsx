@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle, ArrowDownToLine, ArrowRight, BookOpen, Calculator, Check, CheckCircle2,
   ChevronLeft, ChevronRight, Clock3, FileCheck2, FileSpreadsheet, FileUp, FolderOpen,
-  History, House, LockKeyhole, Menu, Search, ShieldCheck, Sparkles, UploadCloud, Wallet,
+  History, House, LockKeyhole, Menu, Search, ShieldCheck, Sparkles, UploadCloud, Users, Wallet,
   X, Zap,
 } from 'lucide-react';
 import AnimeMascot from './components/AnimeMascot.jsx';
@@ -11,6 +11,13 @@ import { exportCommissionWorkbook } from './engines/excelExporter.js';
 
 const rupiah = (value) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(Number(value || 0));
 const number = (value) => new Intl.NumberFormat('id-ID').format(Number(value || 0));
+const parseNumericInput = (raw) => {
+  const digits = String(raw || '').replace(/[^\d]/g, '');
+  return digits ? Number(digits) : 0;
+};
+const formatNumericInput = (val) => (Number(val) > 0 ? number(val) : '');
+const MONTH_SHORTS = ['JAN', 'FEB', 'MAR', 'APR', 'MEI', 'JUN', 'JUL', 'AGU', 'SEP', 'OKT', 'NOV', 'DES'];
+const MONTH_FULLS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 const dateText = (value) => value ? new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }).format(value) : '—';
 const statusMeta = {
   eligible: { label: 'Lunas ≤ 70 hari', tone: 'good' },
@@ -67,6 +74,9 @@ export default function App() {
   const [singleSalesConfirmed, setSingleSalesConfirmed] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [success, setSuccess] = useState('');
+  const [monthlyTotals, setMonthlyTotals] = useState(() => Array(12).fill(0));
+  const [monthlyFaCounts, setMonthlyFaCounts] = useState(() => Array(12).fill(1));
+  const [faNames, setFaNames] = useState(['FA 1', 'FA 2', 'FA 3']);
 
   const data = useMemo(() => parsedData ? { ...parsedData, salesName: salesName.trim() || parsedData.salesName || 'Nama sales belum diisi' } : null, [parsedData, salesName]);
   const detailRows = useMemo(() => data?.eligibleInvoices.flatMap((invoice) => invoice.products.map((product) => ({
@@ -111,6 +121,17 @@ export default function App() {
       const result = await parseAccurateOnlyFile(file);
       setParsedData(result);
       if (!salesName.trim() && result.salesName) setSalesName(result.salesName);
+      const nextMonthly = Array(12).fill(0);
+      for (const inv of result.eligibleInvoices) {
+        if (inv.invoiceDate instanceof Date && !Number.isNaN(inv.invoiceDate.getTime())) {
+          nextMonthly[inv.invoiceDate.getMonth()] += Number(inv.commission || 0);
+        }
+      }
+      if (nextMonthly.reduce((a, b) => a + b, 0) === 0 && result.totalCommission > 0) {
+        const idx = MONTH_FULLS.findIndex((m) => m.toUpperCase() === String(result.period?.month || '').toUpperCase());
+        nextMonthly[idx >= 0 ? idx : 0] = result.totalCommission;
+      }
+      setMonthlyTotals(nextMonthly);
       setActiveTab('detail'); setPage(1); setSearch('');
       setSuccess(`Berhasil membaca ${number(result.totalInvoices)} invoice dan ${number(result.totalProductLines)} baris barang. Periksa catatan validasi sebelum download.`);
     } catch (exception) {
@@ -122,7 +143,8 @@ export default function App() {
     if (!data || (data.criticalIssueCount > 0 && !acknowledgeReview)) return;
     setBusy(true); setError('');
     try {
-      const buffer = await exportCommissionWorkbook(data);
+      const workbookData = { ...data, arFaConfig: { monthlyTotals, monthlyFaCounts, faNames } };
+      const buffer = await exportCommissionWorkbook(workbookData);
       const url = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
       const anchor = document.createElement('a');
       anchor.href = url;
@@ -139,6 +161,7 @@ export default function App() {
 
   function resetAll() {
     setFile(null); setParsedData(null); setSalesName(''); setError(''); setSuccess(''); setSearch(''); setAcknowledgeReview(false); setSingleSalesConfirmed(false); setPage(1);
+    setMonthlyTotals(Array(12).fill(0)); setMonthlyFaCounts(Array(12).fill(1));
     if (fileInput.current) fileInput.current.value = '';
   }
 
@@ -178,6 +201,7 @@ export default function App() {
           <a className="active" href="#beranda" onClick={() => setMobileMenu(false)}><span><House size={19}/></span>Beranda</a>
           <a href="#upload" onClick={() => setMobileMenu(false)}><span><Calculator size={19}/></span>Hitung Komisi</a>
           <a href="#hasil" onClick={() => setMobileMenu(false)}><span><History size={19}/></span>Hasil Perhitungan</a>
+          <a href="#pembagian" onClick={() => setMobileMenu(false)}><span><Users size={19}/></span>Pembagian AR-FA</a>
           <a href="#aturan" onClick={() => setMobileMenu(false)}><span><BookOpen size={19}/></span>Aturan Komisi</a>
         </nav>
         <div className="sidebar-bottom">
@@ -230,7 +254,7 @@ export default function App() {
           <ChevronRight className="step-arrow" size={27}/>
           <div className={`step-card ${parsedData ? 'step-done' : ''}`}><span className="step-number purple">{parsedData ? <Check size={18}/> : '2'}</span><span className="step-icon purple"><Zap size={32}/></span><div><b>Proses & hitung komisi</b><small>Baca data dan validasi</small></div></div>
           <ChevronRight className="step-arrow" size={27}/>
-          <div className={`step-card ${canDownload ? 'step-done' : ''}`}><span className="step-number">{canDownload ? <Check size={18}/> : '3'}</span><span className="step-icon green"><FileSpreadsheet size={34}/></span><div><b>Download laporan</b><small>Excel · 3 sheet</small></div></div>
+          <div className={`step-card ${canDownload ? 'step-done' : ''}`}><span className="step-number">{canDownload ? <Check size={18}/> : '3'}</span><span className="step-icon green"><FileSpreadsheet size={34}/></span><div><b>Download laporan</b><small>Excel · 4 sheet</small></div></div>
         </section>
 
         <div className="workspace-grid">
@@ -299,8 +323,135 @@ export default function App() {
           <div className="table-footer"><span>Menampilkan {visibleRows.filtered.length ? (page - 1) * pageSize + 1 : 0}–{Math.min(page * pageSize, visibleRows.filtered.length)} dari {number(visibleRows.filtered.length)} data</span><div><button disabled={page <= 1} onClick={() => setPage((p) => p - 1)}><ChevronLeft size={15}/> Sebelumnya</button><span>Halaman {page} / {totalPages}</span><button disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>Berikutnya <ChevronRight size={15}/></button></div></div>
         </section>}
 
+        <section className="detail-panel arfa-panel" id="pembagian">
+          <div className="detail-toolbar">
+            <div>
+              <span className="eyebrow">DASHBOARD OTOMATIS · PEMBAGIAN AR & FA</span>
+              <h2>Pembagian Komisi Per Bulan (60% AR / 40% FA)</h2>
+              <p>Nominal otomatis terisi dari hasil perhitungan dan bisa diedit langsung (format ribuan titik/koma otomatis).</p>
+            </div>
+            <div className="fa-names-bar">
+              {faNames.map((name, idx) => (
+                <label key={idx} className="fa-name-chip">
+                  <span>FA {idx + 1}</span>
+                  <input
+                    value={name}
+                    onChange={(e) => setFaNames((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))}
+                    placeholder={`FA ${idx + 1}`}
+                    maxLength={40}
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="table-scroll">
+            <table className="detail-table arfa-input-table">
+              <thead>
+                <tr>
+                  <th>Bulan</th>
+                  <th>Total Komisi (Rp)</th>
+                  <th>Jumlah FA</th>
+                  <th>{salesName.trim() || parsedData?.salesName || 'AR'} (60%)</th>
+                  <th>{faNames[0] || 'FA 1'}</th>
+                  <th>{faNames[1] || 'FA 2'}</th>
+                  <th>{faNames[2] || 'FA 3'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {MONTH_FULLS.map((mName, m) => {
+                  const total = monthlyTotals[m] || 0;
+                  const faCount = Math.max(1, Math.min(3, Number(monthlyFaCounts[m] || 1)));
+                  const arShare = Math.round(total * 0.6);
+                  const faEach = Math.round((total * 0.4) / faCount);
+                  return (
+                    <tr key={mName}>
+                      <td className="mono">{mName}</td>
+                      <td>
+                        <input
+                          className="numeric-input"
+                          type="text"
+                          inputMode="numeric"
+                          value={formatNumericInput(total)}
+                          placeholder="0"
+                          onChange={(e) => {
+                            const nextVal = parseNumericInput(e.target.value);
+                            setMonthlyTotals((prev) => prev.map((v, i) => (i === m ? nextVal : v)));
+                          }}
+                        />
+                      </td>
+                      <td>
+                        <select
+                          className="fa-count-select"
+                          value={faCount}
+                          onChange={(e) => {
+                            const count = Number(e.target.value);
+                            setMonthlyFaCounts((prev) => prev.map((v, i) => (i === m ? count : v)));
+                          }}
+                        >
+                          <option value={1}>1 FA</option>
+                          <option value={2}>2 FA</option>
+                          <option value={3}>3 FA</option>
+                        </select>
+                      </td>
+                      <td className="numeric strong-number">{rupiah(arShare)}</td>
+                      <td className="numeric">{rupiah(faCount >= 1 ? faEach : 0)}</td>
+                      <td className="numeric">{rupiah(faCount >= 2 ? faEach : 0)}</td>
+                      <td className="numeric">{rupiah(faCount >= 3 ? faEach : 0)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="arfa-summary-wrap">
+            <div className="subsection-heading">
+              <h3><span className="mini-leaf">✿</span> Summary Rincian Total Komisi AR & FA (Jan s/d Des)</h3>
+              <small>Total Tahun: {rupiah(monthlyTotals.reduce((a, b) => a + b, 0))}</small>
+            </div>
+            <div className="table-scroll">
+              <table className="detail-table arfa-summary-table">
+                <thead>
+                  <tr>
+                    <th>SALES, AGRO & FA</th>
+                    {MONTH_SHORTS.map((s) => <th key={s} className="numeric">{s}</th>)}
+                    <th className="numeric">TOTAL KOMISI</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[
+                    {
+                      label: `${(salesName.trim() || parsedData?.salesName || 'AR').toUpperCase()} (AR)`,
+                      vals: monthlyTotals.map((t) => Math.round(t * 0.6)),
+                    },
+                    ...[0, 1, 2].map((faIdx) => ({
+                      label: `${(faNames[faIdx] || `FA ${faIdx + 1}`).toUpperCase()} (FA)`,
+                      vals: monthlyTotals.map((t, m) => {
+                        const c = Math.max(1, Math.min(3, Number(monthlyFaCounts[m] || 1)));
+                        return faIdx < c ? Math.round((t * 0.4) / c) : 0;
+                      }),
+                    })),
+                  ].map((row) => (
+                    <tr key={row.label}>
+                      <td className="mono">{row.label}</td>
+                      {row.vals.map((v, i) => <td key={i} className="numeric">{v ? rupiah(v) : '—'}</td>)}
+                      <td className="numeric strong-number">{rupiah(row.vals.reduce((a, b) => a + b, 0))}</td>
+                    </tr>
+                  ))}
+                  <tr className="rate-total">
+                    <td>TOTAL</td>
+                    {monthlyTotals.map((t, i) => <td key={i} className="numeric">{t ? rupiah(t) : '—'}</td>)}
+                    <td className="numeric">{rupiah(monthlyTotals.reduce((a, b) => a + b, 0))}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
         <section className="download-strip" id="panduan">
-          <div className="download-strip-icon"><ArrowDownToLine size={24}/></div><div className="download-strip-copy"><b>{data ? 'Laporan siap disiapkan?' : 'Satu upload, komisi langsung jadi!'}</b><span>{data ? 'Excel berisi detail komisi, rekapitulasi, dan validasi invoice.' : 'Upload export Accurate, periksa hasilnya, lalu unduh Excel 3 sheet.'}</span></div>
+          <div className="download-strip-icon"><ArrowDownToLine size={24}/></div><div className="download-strip-copy"><b>{data ? 'Laporan siap disiapkan?' : 'Satu upload, komisi langsung jadi!'}</b><span>{data ? 'Excel berisi detail komisi, rekapitulasi, validasi invoice, dan pembagian AR-FA.' : 'Upload export Accurate, periksa hasilnya, lalu unduh Excel 4 sheet.'}</span></div>
           <div className="download-strip-actions">
             {data && data.criticalIssueCount > 0 && <label className="ack-check"><input type="checkbox" checked={acknowledgeReview} onChange={(e) => setAcknowledgeReview(e.target.checked)}/><span>Saya memahami invoice yang perlu review akan ditandai dan tidak dihitung.</span></label>}
             <button className="button button-primary download-button" onClick={downloadWorkbook} disabled={!data || !isNameReady || (data.criticalIssueCount > 0 && !acknowledgeReview) || busy}><FileSpreadsheet size={18}/> Download laporan Excel <ArrowRight size={17}/></button>
