@@ -55,14 +55,14 @@ test('komisi dihitung per barang dan dibulatkan ke rupiah', () => {
 });
 
 test('komisi per barang disesuaikan proporsional saat faktur mendapat diskon', () => {
-  const ratio = getPaidDiscountRatio(1138500, 1138500, 1150000);
+  const ratio = getPaidDiscountRatio(1138500, 1150000);
   assert.equal(ratio, 0.99);
   assert.deepEqual(calculateCommission(Math.round(500000 * ratio), 'MANZUR'), { rate: 0.002, amount: 990 });
   assert.deepEqual(calculateCommission(Math.round(650000 * ratio), 'Kieserite China'), { rate: 0.002, amount: 1287 });
 });
 
 test('rasio diskon tetap 1 saat tidak ada diskon atau data total nol', () => {
-  assert.equal(getPaidDiscountRatio(1000000, 1000000, 1000000), 1);
-  assert.equal(getPaidDiscountRatio(1200000, 1200000, 1000000), 1);
-  assert.equal(getPaidDiscountRatio(1000000, 1000000, 0), 1);
+  assert.equal(getPaidDiscountRatio(1000000, 1000000), 1);
+  assert.equal(getPaidDiscountRatio(1200000, 1000000), 1);
+  assert.equal(getPaidDiscountRatio(1000000, 0), 1);
 });
