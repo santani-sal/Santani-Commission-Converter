@@ -126,5 +126,42 @@ export async function exportCommissionWorkbook(data) {
   validation.pageSetup.printArea = `A1:F${validation.rowCount}`;
   setPage(validation);
 
+  const split = wb.addWorksheet('Sheet4 - Pembagian AR-FA');
+  split.mergeCells('A1:E1'); split.getCell('A1').value = 'PEMBAGIAN KOMISI AR & FA'; styleTitle(split.getRow(1), 16);
+  split.mergeCells('A2:E2'); split.getCell('A2').value = `${data.salesName} · ${data.period.label}`; styleTitle(split.getRow(2), 11);
+  split.mergeCells('A3:E3'); split.getCell('A3').value = 'Ubah angka "Jumlah FA (Orang)" pada sel B8 (1, 2, 3, dst.) untuk membagi porsi FA 40% secara otomatis.';
+  split.getCell('A3').font = { italic: true, color: { argb: 'FF617367' }, size: 9 };
+  split.addRow([]);
+  split.addRows([
+    ['Total Komisi Eligible', { formula: "'Sheet2 - Rekap'!B16", result: data.totalCommission }],
+    ['Porsi AR (60%)', { formula: 'B5*0.6', result: Math.round(data.totalCommission * 0.6) }],
+    ['Porsi FA Total (40%)', { formula: 'B5*0.4', result: Math.round(data.totalCommission * 0.4) }],
+    ['Jumlah FA (Orang)', 1],
+    ['Komisi per FA', { formula: 'B7/B8', result: Math.round(data.totalCommission * 0.4) }],
+    [],
+    ['No.', 'Nama', 'Jabatan', 'Porsi', 'Nilai Komisi (Rp)'],
+    [1, data.salesName || 'AR', 'AR', 0.6, { formula: 'B6', result: Math.round(data.totalCommission * 0.6) }],
+    [2, 'FA 1', 'FA', { formula: '0.4/$B$8', result: 0.4 }, { formula: 'IF(1<=$B$8,$B$9,0)', result: Math.round(data.totalCommission * 0.4) }],
+    [3, 'FA 2', 'FA', { formula: 'IF(2<=$B$8,0.4/$B$8,0)', result: 0 }, { formula: 'IF(2<=$B$8,$B$9,0)', result: 0 }],
+    [4, 'FA 3', 'FA', { formula: 'IF(3<=$B$8,0.4/$B$8,0)', result: 0 }, { formula: 'IF(3<=$B$8,$B$9,0)', result: 0 }],
+    ['', 'TOTAL', '', { formula: 'SUM(D12:D15)', result: 1 }, { formula: 'SUM(E12:E15)', result: data.totalCommission }],
+  ]);
+  split.columns = [{ width: 8 }, { width: 30 }, { width: 14 }, { width: 14 }, { width: 22 }];
+  [5, 6, 7, 9].forEach((r) => { split.getCell(`B${r}`).numFmt = moneyFormat; });
+  split.getCell('B8').numFmt = '0';
+  split.getCell('B8').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightGreen}` } };
+  split.getCell('B8').font = { bold: true, color: { argb: `FF${green}` } };
+  styleHeader(split.getRow(11));
+  for (let r = 12; r <= 16; r += 1) {
+    split.getRow(r).height = 21;
+    split.getRow(r).getCell(4).numFmt = '0.00%';
+    split.getRow(r).getCell(5).numFmt = moneyFormat;
+  }
+  addBottomBorders(split, 12, 15, 5);
+  split.getRow(16).font = { bold: true, color: { argb: `FF${green}` } };
+  split.getRow(16).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightGreen}` } };
+  split.pageSetup.printArea = 'A1:E16';
+  setPage(split);
+
   return wb.xlsx.writeBuffer();
-}
+    }
