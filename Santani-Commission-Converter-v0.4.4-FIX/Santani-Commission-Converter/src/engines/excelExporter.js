@@ -28,6 +28,11 @@ function addBottomBorders(sheet, startRow, endRow, maxCol) {
     }
   }
 }
+function toExcelDate(d) {
+  if (!(d instanceof Date) || Number.isNaN(d.getTime())) return null;
+  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+}
+
 function setPage(sheet, salesName = '') {
   sheet.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.25, right: 0.25, top: 0.5, bottom: 0.55, header: 0.2, footer: 0.25 } };
   const footerText = `&LPT. Santani Agro Lestari${salesName ? ` - ${salesName}` : ''}&C&"Aptos"&8Halaman &P dari &N&R&D`;
@@ -85,11 +90,11 @@ export async function exportCommissionWorkbook(data) {
       const statusLabel = invoice.eligibility.eligible ? '' : `[${invoice.eligibility.reason}]`;
       const invRow = detail.addRow([
         invoice.invoiceNo,
-        invoice.invoiceDate,
-        invoice.dueDate,
+        toExcelDate(invoice.invoiceDate),
+        toExcelDate(invoice.dueDate),
         invoice.invoiceValue,
         invoice.payment,
-        invoice.paymentDate,
+        toExcelDate(invoice.paymentDate),
         statusLabel,
       ]);
       invRow.font = { bold: true };
@@ -130,8 +135,8 @@ export async function exportCommissionWorkbook(data) {
       }
 
       const lastItemRow = detail.rowCount;
-      const paidBasis = Math.min(Number(invoice.payment || 0), Number(invoice.invoiceValue || 0));
-      const discountAmount = grossTotal > paidBasis && paidBasis > 0 ? grossTotal - paidBasis : 0;
+      const netInvoice = Number(invoice.invoiceValue || 0);
+      const discountAmount = grossTotal > netInvoice && netInvoice > 0 ? grossTotal - netInvoice : 0;
 
       if (discountAmount > 0 && invoice.products.length > 0) {
         const grossRow = detail.addRow(['', '', '', '', '', '', 'TOTAL', { formula: `SUM(H${firstItemRow}:H${lastItemRow})`, result: grossTotal }]);
@@ -139,23 +144,41 @@ export async function exportCommissionWorkbook(data) {
         grossRow.getCell(8).numFmt = moneyFormat;
         grossRow.getCell(8).font = { bold: true };
 
-        const discComm = invoice.eligibility.eligible ? netCommission - grossCommission : 0;
-        const discRate = invoice.eligibility.eligible && discountAmount > 0 ? (grossCommission - netCommission) / discountAmount : 0;
-        const discRow = detail.addRow([
-          '', '', '', '', '', '',
-          'DISC',
-          -discountAmount,
-          'X',
-          discRate,
-          { formula: `ROUND(H${detail.rowCount + 1}*J${detail.rowCount + 1},0)`, result: discComm },
-        ]);
-        discRow.getCell(7).font = { bold: true, color: { argb: 'FF8B5A21' } };
-        discRow.getCell(8).numFmt = moneyFormat;
-        discRow.getCell(9).alignment = { horizontal: 'center' };
-        discRow.getCell(10).numFmt = '0.00%';
-        discRow.getCell(11).numFmt = moneyFormat;
-        commissionRefs.push(`K${discRow.number}`);
-        groupCommissionSum += invoice.eligibility.eligible ? netCommission : 0;
+        const rateGroups = [0.002, 0.0005]
+          .map((r) => ({
+            rate: r,
+            gross: invoice.products
+              .filter((p) => p.rate === r)
+              .reduce((s, p) => s + Number(p.grossPrice ?? p.totalPrice ?? 0), 0),
+          }))
+          .filter((g) => g.gross > 0);
+
+        let allocatedDisc = 0;
+        let totalDiscComm = 0;
+        rateGroups.forEach((g, idx) => {
+          const share = idx === rateGroups.length - 1
+            ? discountAmount - allocatedDisc
+            : Math.round((discountAmount * g.gross) / grossTotal);
+          allocatedDisc += share;
+          const effRate = invoice.eligibility.eligible ? g.rate : 0;
+          const discComm = Math.round(-share * effRate);
+          totalDiscComm += discComm;
+          const discRow = detail.addRow([
+            '', '', '', '', '', '',
+            rateGroups.length > 1 ? `DISC (${(g.rate * 100).toFixed(2).replace('.', ',')}%)` : 'DISC',
+            -share,
+            'X',
+            effRate,
+            { formula: `ROUND(H${detail.rowCount + 1}*J${detail.rowCount + 1},0)`, result: discComm },
+          ]);
+          discRow.getCell(7).font = { bold: true, color: { argb: 'FF8B5A21' } };
+          discRow.getCell(8).numFmt = moneyFormat;
+          discRow.getCell(9).alignment = { horizontal: 'center' };
+          discRow.getCell(10).numFmt = '0.00%';
+          discRow.getCell(11).numFmt = moneyFormat;
+          commissionRefs.push(`K${discRow.number}`);
+        });
+        groupCommissionSum += invoice.eligibility.eligible ? grossCommission + totalDiscComm : 0;
       } else {
         groupCommissionSum += invoice.eligibility.eligible ? grossCommission : 0;
       }
@@ -297,4 +320,4 @@ export async function exportCommissionWorkbook(data) {
   setPage(split);
 
   return wb.xlsx.writeBuffer();
-      }
+        }
