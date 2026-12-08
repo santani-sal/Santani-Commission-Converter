@@ -28,9 +28,25 @@ function addBottomBorders(sheet, startRow, endRow, maxCol) {
     }
   }
 }
-function setPage(sheet) {
-  sheet.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.25, right: 0.25, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 } };
-  sheet.headerFooter = { oddFooter: '&LPT. Santani Agro Lestari&C&"Aptos"&8Halaman &P dari &N&RInternal' };
+function setPage(sheet, salesName = '') {
+  sheet.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.25, right: 0.25, top: 0.5, bottom: 0.55, header: 0.2, footer: 0.25 } };
+  const footerText = `&LPT. Santani Agro Lestari${salesName ? ` - ${salesName}` : ''}&C&"Aptos"&8Halaman &P dari &N&R&D`;
+  sheet.headerFooter = { oddFooter: footerText, evenFooter: footerText, firstFooter: footerText };
+}
+
+function groupInvoicesByCustomer(invoices) {
+  const groups = [];
+  const map = new Map();
+  for (const invoice of invoices) {
+    const key = `${invoice.customerId || ''}::${invoice.customerName || ''}`;
+    if (!map.has(key)) {
+      const group = { customerId: invoice.customerId || '-', customerName: invoice.customerName || '-', invoices: [] };
+      map.set(key, group);
+      groups.push(group);
+    }
+    map.get(key).invoices.push(invoice);
+  }
+  return groups;
 }
 
 export async function exportCommissionWorkbook(data) {
@@ -39,37 +55,154 @@ export async function exportCommissionWorkbook(data) {
   wb.subject = 'Laporan komisi dari satu export Accurate';
   wb.created = new Date();
 
-  const detail = wb.addWorksheet('Sheet1 - Detail', { views: [{ state: 'frozen', ySplit: 5 }] });
-  detail.mergeCells('A1:L1'); detail.getCell('A1').value = 'PT. SANTANI AGRO LESTARI'; styleTitle(detail.getRow(1), 16);
-  detail.mergeCells('A2:L2'); detail.getCell('A2').value = `LAPORAN KOMISI ${data.salesName} · ${data.period.label}`; styleTitle(detail.getRow(2), 12);
-  detail.mergeCells('A3:L3'); detail.getCell('A3').value = 'Dasar harga: Total Harga per barang dari export Accurate. Komisi hanya untuk invoice lunas sesuai ketentuan.';
+  const detail = wb.addWorksheet('Sheet1 - Detail', { views: [{ state: 'frozen', ySplit: 3 }] });
+  detail.mergeCells('A1:J1'); detail.getCell('A1').value = 'PT. SANTANI AGRO LESTARI'; styleTitle(detail.getRow(1), 16);
+  detail.mergeCells('A2:J2'); detail.getCell('A2').value = `LAPORAN KOMISI ${String(data.salesName || '').toUpperCase()} · ${String(data.period.label || '').toUpperCase()}`; styleTitle(detail.getRow(2), 12);
+  detail.mergeCells('A3:K3'); detail.getCell('A3').value = 'Template Laporan Komisi (perkalian & total otomatis per faktur dan per pelanggan).';
   detail.getCell('A3').font = { italic: true, color: { argb: 'FF617367' }, size: 9 };
   detail.addRow([]);
-  detail.addRow(['No.', 'No. Faktur', 'Tgl Faktur', 'Jatuh Tempo', 'Nama Pelanggan', 'Nama Barang', 'Total Harga', 'Tarif Komisi', 'Nilai Komisi', 'Pembayaran', 'Tgl Pelunasan', 'Hari ke Pelunasan']);
-  styleHeader(detail.getRow(5));
-  const detailRows = [];
-  for (const invoice of data.eligibleInvoices) {
-    for (const product of invoice.products) {
-      detailRows.push([
-        detailRows.length + 1, invoice.invoiceNo, invoice.invoiceDate, invoice.dueDate, invoice.customerName,
-        product.name, product.totalPrice, product.rate, product.commission, invoice.payment, invoice.paymentDate,
-        invoice.eligibility.daysToPay,
+
+  const customerGroups = groupInvoicesByCustomer(data.invoices);
+  const customerTotalRefs = [];
+  let grandTotalCommission = 0;
+
+  for (const group of customerGroups) {
+    const rId = detail.addRow(['No. Pelanggan', ':', group.customerId]);
+    rId.getCell(1).font = { bold: true };
+    const rName = detail.addRow(['Nama Pelanggan', ':', group.customerName]);
+    rName.getCell(1).font = { bold: true };
+
+    const headerRow = detail.addRow(['No. Faktur', 'Tgl Faktur', 'Jatuh Tempo', 'Nilai Faktur', 'Pembayaran', 'Tgl Pelunasan', 'Keterangan Barang', 'Total Harga', 'X', 'Komisi Nota (%)', 'Nilai Komisi (Rp)']);
+    styleHeader(headerRow);
+
+    const invoiceRows = [];
+    const commissionRefs = [];
+    let groupInvoiceSum = 0;
+    let groupPaymentSum = 0;
+    let groupCommissionSum = 0;
+
+    for (const invoice of group.invoices) {
+      const statusLabel = invoice.eligibility.eligible ? '' : `[${invoice.eligibility.reason}]`;
+      const invRow = detail.addRow([
+        invoice.invoiceNo,
+        invoice.invoiceDate,
+        invoice.dueDate,
+        invoice.invoiceValue,
+        invoice.payment,
+        invoice.paymentDate,
+        statusLabel,
       ]);
+      invRow.font = { bold: true };
+      [4, 5].forEach((c) => { invRow.getCell(c).numFmt = moneyFormat; });
+      [2, 3, 6].forEach((c) => { invRow.getCell(c).numFmt = dateFormat; });
+      invRow.height = 20;
+      invoiceRows.push(invRow.number);
+      groupInvoiceSum += Number(invoice.invoiceValue || 0);
+      groupPaymentSum += Number(invoice.payment || 0);
+
+      let grossTotal = 0;
+      let grossCommission = 0;
+      let netCommission = 0;
+      const firstItemRow = detail.rowCount + 1;
+
+      for (const product of invoice.products) {
+        const grossPrice = Number(product.grossPrice ?? product.totalPrice ?? 0);
+        const rate = invoice.eligibility.eligible ? product.rate : 0;
+        const itemGrossCommission = Math.round(grossPrice * rate);
+        grossTotal += grossPrice;
+        grossCommission += itemGrossCommission;
+        netCommission += Number(product.commission || 0);
+
+        const itemRow = detail.addRow([
+          group.customerName, '', '', '', '', '',
+          product.name,
+          grossPrice,
+          'X',
+          rate,
+          { formula: `ROUND(H${detail.rowCount + 1}*J${detail.rowCount + 1},0)`, result: itemGrossCommission },
+        ]);
+        itemRow.getCell(8).numFmt = moneyFormat;
+        itemRow.getCell(9).alignment = { horizontal: 'center' };
+        itemRow.getCell(10).numFmt = '0.00%';
+        itemRow.getCell(11).numFmt = moneyFormat;
+        itemRow.height = 19;
+        commissionRefs.push(`K${itemRow.number}`);
+      }
+
+      const lastItemRow = detail.rowCount;
+      const paidBasis = Math.min(Number(invoice.payment || 0), Number(invoice.invoiceValue || 0));
+      const discountAmount = grossTotal > paidBasis && paidBasis > 0 ? grossTotal - paidBasis : 0;
+
+      if (discountAmount > 0 && invoice.products.length > 0) {
+        const grossRow = detail.addRow(['', '', '', '', '', '', 'TOTAL', { formula: `SUM(H${firstItemRow}:H${lastItemRow})`, result: grossTotal }]);
+        grossRow.getCell(7).font = { bold: true };
+        grossRow.getCell(8).numFmt = moneyFormat;
+        grossRow.getCell(8).font = { bold: true };
+
+        const discComm = invoice.eligibility.eligible ? netCommission - grossCommission : 0;
+        const discRate = invoice.eligibility.eligible && discountAmount > 0 ? (grossCommission - netCommission) / discountAmount : 0;
+        const discRow = detail.addRow([
+          '', '', '', '', '', '',
+          'DISC',
+          -discountAmount,
+          'X',
+          discRate,
+          { formula: `ROUND(H${detail.rowCount + 1}*J${detail.rowCount + 1},0)`, result: discComm },
+        ]);
+        discRow.getCell(7).font = { bold: true, color: { argb: 'FF8B5A21' } };
+        discRow.getCell(8).numFmt = moneyFormat;
+        discRow.getCell(9).alignment = { horizontal: 'center' };
+        discRow.getCell(10).numFmt = '0.00%';
+        discRow.getCell(11).numFmt = moneyFormat;
+        commissionRefs.push(`K${discRow.number}`);
+        groupCommissionSum += invoice.eligibility.eligible ? netCommission : 0;
+      } else {
+        groupCommissionSum += invoice.eligibility.eligible ? grossCommission : 0;
+      }
     }
+
+    const invSumFormula = invoiceRows.length ? invoiceRows.map((r) => `D${r}`).join('+') : '0';
+    const paySumFormula = invoiceRows.length ? invoiceRows.map((r) => `E${r}`).join('+') : '0';
+    const commSumFormula = commissionRefs.length ? commissionRefs.map((ref) => ref).join('+') : '0';
+
+    const totalRow = detail.addRow([
+      '', '', '',
+      { formula: invSumFormula, result: groupInvoiceSum },
+      { formula: paySumFormula, result: groupPaymentSum },
+      '', '', '', '', 'TOTAL',
+      { formula: commSumFormula, result: groupCommissionSum },
+    ]);
+    totalRow.font = { bold: true, color: { argb: `FF${green}` } };
+    totalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightGreen}` } };
+    [4, 5, 11].forEach((c) => { totalRow.getCell(c).numFmt = moneyFormat; });
+    totalRow.height = 22;
+    customerTotalRefs.push(`K${totalRow.number}`);
+    grandTotalCommission += groupCommissionSum;
+    detail.addRow([]);
   }
-  detailRows.forEach((row) => detail.addRow(row));
-  detail.columns = [7, 16, 15, 15, 34, 48, 20, 14, 19, 20, 16, 16].map((width) => ({ width }));
-  for (let r = 6; r <= detail.rowCount; r += 1) {
-    [7, 9, 10].forEach((c) => { detail.getRow(r).getCell(c).numFmt = moneyFormat; });
-    [3, 4, 11].forEach((c) => { detail.getRow(r).getCell(c).numFmt = dateFormat; });
-    detail.getRow(r).getCell(8).numFmt = '0.00%';
-    detail.getRow(r).height = 20;
-  }
-  addBottomBorders(detail, 6, detail.rowCount, 12);
-  detail.autoFilter = { from: 'A5', to: 'L5' };
-  detail.printTitleRows = '1:5';
-  detail.pageSetup.printArea = `A1:L${Math.max(5, detail.rowCount)}`;
-  setPage(detail);
+
+  const grandFormula = customerTotalRefs.length ? customerTotalRefs.join('+') : '0';
+  const grandRow = detail.addRow(['', '', '', '', '', '', '', '', '', 'GRAND TOTAL', { formula: grandFormula, result: grandTotalCommission }]);
+  grandRow.font = { bold: true, size: 12, color: { argb: `FF${green}` } };
+  grandRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightGreen}` } };
+  grandRow.getCell(11).numFmt = moneyFormat;
+  grandRow.height = 25;
+
+  detail.getCell('K1').value = { formula: `K${grandRow.number}`, result: grandTotalCommission };
+  detail.getCell('K1').numFmt = moneyFormat;
+  detail.getCell('K1').font = { name: 'Aptos', bold: true, size: 14, color: { argb: `FF${green}` } };
+
+  detail.addRow([]);
+  const sigHeader = detail.addRow(['', 'DIKETAHUI OLEH,', '', '', 'DISETUJUI OLEH,']);
+  sigHeader.font = { bold: true };
+  detail.addRow([]);
+  detail.addRow([]);
+  const sigNames = detail.addRow(['', 'DANDY', '', '', 'BP. EDY']);
+  sigNames.font = { bold: true };
+
+  detail.columns = [28, 14, 14, 17, 17, 15, 44, 18, 5, 15, 20].map((width) => ({ width }));
+  detail.pageSetup.printArea = `A1:K${detail.rowCount}`;
+  setPage(detail, data.salesName);
 
   const summary = wb.addWorksheet('Sheet2 - Rekap');
   summary.mergeCells('A1:D1'); summary.getCell('A1').value = 'REKAPITULASI KOMISI SALES'; styleTitle(summary.getRow(1), 16);
@@ -164,4 +297,4 @@ export async function exportCommissionWorkbook(data) {
   setPage(split);
 
   return wb.xlsx.writeBuffer();
-    }
+      }
