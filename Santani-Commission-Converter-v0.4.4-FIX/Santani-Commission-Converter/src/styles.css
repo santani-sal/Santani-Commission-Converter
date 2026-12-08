@@ -691,9 +691,17 @@ body { background: linear-gradient(135deg, #f3faf3 0%, #fff 48%, #eef8f0 100%); 
   .torii-art { width: 32px; height: 40px; right: 9%; }
   .mobile-close { display: grid; place-items: center; margin-left: auto; border: 0; color: #e7f3ea; background: transparent; }
   .step-card { flex-direction: column; text-align: center; justify-content: center; gap: 4px; padding: 8px 4px; min-height: 68px; }
-  .sales-field input, .search-box input { font-size: 16px; }
+  .sales-field input, .search-box input, .numeric-input, .fa-count-select, .fa-name-chip input { font-size: 16px; }
   .tabs { overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 0 8px; }
   .tabs button { flex: 1 0 auto; white-space: nowrap; font-size: 10px; padding: 10px 10px; }
   .upload-card, .analysis-card, .detail-panel { min-width: 0; }
   .validation-card ul { margin-left: 16px; overflow-wrap: anywhere; }
              }
+.fa-names-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fa-name-chip { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid #dce7df; border-radius: 10px; background: #fbfdfb; }
+.fa-name-chip span { font-size: 10px; font-weight: 800; color: #3d5c49; white-space: nowrap; }
+.fa-name-chip input { width: 110px; height: 28px; border: 0; outline: none; background: transparent; color: #193625; font-size: 11px; font-weight: 700; }
+.numeric-input { width: 135px; height: 32px; padding: 0 9px; border: 1px solid #d5e4d9; border-radius: 8px; text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; color: #183a28; background: #fff; outline: none; }
+.numeric-input:focus { border-color: #2ba45d; box-shadow: 0 0 0 3px rgba(43, 164, 93, .12); }
+.fa-count-select { height: 32px; padding: 0 8px; border: 1px solid #d5e4d9; border-radius: 8px; background: #fff; color: #183a28; font-size: 11px; font-weight: 700; cursor: pointer; }
+.arfa-summary-wrap { padding: 16px 20px 18px; border-top: 1px solid #e6eee7; background: #fcfefd; }
