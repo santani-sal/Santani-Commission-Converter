@@ -162,8 +162,9 @@ function parseAccurateRows(rows) {
       const productName = cleanText(values[1]);
       if (!productName || /^(?:keterangan barang|nama barang)$/i.test(productName)) continue;
       const possibleMoney = values.slice(2).map(parseMoney).filter((value) => value !== null);
-      const totalPrice = possibleMoney.length ? possibleMoney[possibleMoney.length - 1] : null;
-      const category = values.length >= 4 ? cleanText(values[2]) : '';
+      const totalPrice = possibleMoney.length ? possibleMoney[0] : null;
+      const textAfterName = values.slice(2).filter((v) => parseMoney(v) === null).map(cleanText).filter(Boolean);
+      const category = textAfterName.length ? textAfterName[textAfterName.length - 1] : '';
       currentInvoice.products.push({
         name: productName,
         category,
@@ -266,4 +267,4 @@ export async function parseAccurateOnlyFile(file) {
     criticalIssueCount: new Set(criticalIssues).size,
     warnings,
   };
-                                   }
+    }
