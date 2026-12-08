@@ -283,41 +283,119 @@ export async function exportCommissionWorkbook(data) {
   setPage(validation);
 
   const split = wb.addWorksheet('Sheet4 - Pembagian AR-FA');
-  split.mergeCells('A1:E1'); split.getCell('A1').value = 'PEMBAGIAN KOMISI AR & FA'; styleTitle(split.getRow(1), 16);
-  split.mergeCells('A2:E2'); split.getCell('A2').value = `${data.salesName} · ${data.period.label}`; styleTitle(split.getRow(2), 11);
-  split.mergeCells('A3:E3'); split.getCell('A3').value = 'Ubah angka "Jumlah FA (Orang)" pada sel B8 (1, 2, 3, dst.) untuk membagi porsi FA 40% secara otomatis.';
-  split.getCell('A3').font = { italic: true, color: { argb: 'FF617367' }, size: 9 };
-  split.addRow([]);
-  split.addRows([
-    ['Total Komisi Eligible', { formula: "'Sheet2 - Rekap'!B16", result: data.totalCommission }],
-    ['Porsi AR (60%)', { formula: 'B5*0.6', result: Math.round(data.totalCommission * 0.6) }],
-    ['Porsi FA Total (40%)', { formula: 'B5*0.4', result: Math.round(data.totalCommission * 0.4) }],
-    ['Jumlah FA (Orang)', 1],
-    ['Komisi per FA', { formula: 'B7/B8', result: Math.round(data.totalCommission * 0.4) }],
-    [],
-    ['No.', 'Nama', 'Jabatan', 'Porsi', 'Nilai Komisi (Rp)'],
-    [1, data.salesName || 'AR', 'AR', 0.6, { formula: 'B6', result: Math.round(data.totalCommission * 0.6) }],
-    [2, 'FA 1', 'FA', { formula: '0.4/$B$8', result: 0.4 }, { formula: 'IF(1<=$B$8,$B$9,0)', result: Math.round(data.totalCommission * 0.4) }],
-    [3, 'FA 2', 'FA', { formula: 'IF(2<=$B$8,0.4/$B$8,0)', result: 0 }, { formula: 'IF(2<=$B$8,$B$9,0)', result: 0 }],
-    [4, 'FA 3', 'FA', { formula: 'IF(3<=$B$8,0.4/$B$8,0)', result: 0 }, { formula: 'IF(3<=$B$8,$B$9,0)', result: 0 }],
-    ['', 'TOTAL', '', { formula: 'SUM(D12:D15)', result: 1 }, { formula: 'SUM(E12:E15)', result: data.totalCommission }],
-  ]);
-  split.columns = [{ width: 8 }, { width: 30 }, { width: 14 }, { width: 14 }, { width: 22 }];
-  [5, 6, 7, 9].forEach((r) => { split.getCell(`B${r}`).numFmt = moneyFormat; });
-  split.getCell('B8').numFmt = '0';
-  split.getCell('B8').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightGreen}` } };
-  split.getCell('B8').font = { bold: true, color: { argb: `FF${green}` } };
-  styleHeader(split.getRow(11));
-  for (let r = 12; r <= 16; r += 1) {
-    split.getRow(r).height = 21;
-    split.getRow(r).getCell(4).numFmt = '0.00%';
-    split.getRow(r).getCell(5).numFmt = moneyFormat;
+  const salesUpper = String(data.salesName || 'AR').toUpperCase();
+  const yearLabel = data.period?.year || new Date().getFullYear();
+  const monthShorts = ['JAN', 'FEB', 'MAR', 'APR', 'MEI', 'JUN', 'JUL', 'AGU', 'SEP', 'OKT', 'NOV', 'DES'];
+  const monthFulls = ['JANUARI', 'FEBRUARI', 'MARET', 'APRIL', 'MEI', 'JUNI', 'JULI', 'AGUSTUS', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER', 'DESEMBER'];
+
+  const monthlyTotals = Array(12).fill(0);
+  for (const inv of data.eligibleInvoices) {
+    if (inv.invoiceDate instanceof Date && !Number.isNaN(inv.invoiceDate.getTime())) {
+      monthlyTotals[inv.invoiceDate.getMonth()] += Number(inv.commission || 0);
+    }
   }
-  addBottomBorders(split, 12, 15, 5);
-  split.getRow(16).font = { bold: true, color: { argb: `FF${green}` } };
-  split.getRow(16).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightGreen}` } };
-  split.pageSetup.printArea = 'A1:E16';
-  setPage(split);
+  const sumMonthly = monthlyTotals.reduce((a, b) => a + b, 0);
+  if (sumMonthly === 0 && data.totalCommission > 0) {
+    const fallbackIdx = monthFulls.findIndex((m) => String(data.period?.month || '').toUpperCase() === m);
+    monthlyTotals[fallbackIdx >= 0 ? fallbackIdx : 0] = data.totalCommission;
+  }
+
+  split.mergeCells('A1:N1'); split.getCell('A1').value = `RINCIAN TOTAL KOMISI AR REGION ${salesUpper} PER JAN S/D DES ${yearLabel}`; styleTitle(split.getRow(1), 15);
+  split.mergeCells('A2:N2'); split.getCell('A2').value = 'Dashboard otomatis terhubung ke rincian per bulan di bawah. Ubah "Jumlah FA" di masing-masing bulan (1, 2, 3, dst.).';
+  split.getCell('A2').font = { italic: true, color: { argb: 'FF617367' }, size: 9 };
+  split.addRow([]);
+
+  const dashHeader = split.addRow(['SALES, AGRO & FA', ...monthShorts, 'TOTAL KOMISI']);
+  styleHeader(dashHeader);
+  const dashRows = [
+    split.addRow([`${salesUpper} (AR)`]),
+    split.addRow(['FA 1 (FA)']),
+    split.addRow(['FA 2 (FA)']),
+    split.addRow(['FA 3 (FA)']),
+  ];
+  const dashTotalRow = split.addRow(['TOTAL']);
+  split.addRow([]);
+
+  const arRefs = [];
+  const fa1Refs = [];
+  const fa2Refs = [];
+  const fa3Refs = [];
+
+  for (let m = 0; m < 12; m += 1) {
+    const mTotal = monthlyTotals[m];
+    const titleRow = split.addRow([`TOTAL KOMISI AR REGION ${salesUpper} PER ${monthFulls[m]} ${yearLabel}`]);
+    titleRow.font = { bold: true, size: 11, color: { argb: `FF${green}` } };
+
+    const hdr = split.addRow(['No.', 'Nama', 'Jabatan', 'Total Komisi Bulan', 'X', 'Porsi', 'Jumlah FA', 'Nilai Komisi (Rp)']);
+    styleHeader(hdr);
+
+    const arRowNum = split.rowCount + 1;
+    const fa1RowNum = arRowNum + 1;
+    const fa2RowNum = arRowNum + 2;
+    const fa3RowNum = arRowNum + 3;
+
+    const rAr = split.addRow([1, `${salesUpper} (AR)`, 'AR', mTotal, 'X', 0.6, 1, { formula: `ROUND(D${arRowNum}*F${arRowNum},0)`, result: Math.round(mTotal * 0.6) }]);
+    const rFa1 = split.addRow([2, 'FA 1 (FA)', 'FA', { formula: `D${arRowNum}`, result: mTotal }, 'X', { formula: `IF(1<=G${arRowNum},0.4/G${arRowNum},0)`, result: 0.4 }, '', { formula: `ROUND(D${fa1RowNum}*F${fa1RowNum},0)`, result: Math.round(mTotal * 0.4) }]);
+    const rFa2 = split.addRow([3, 'FA 2 (FA)', 'FA', { formula: `D${arRowNum}`, result: mTotal }, 'X', { formula: `IF(2<=G${arRowNum},0.4/G${arRowNum},0)`, result: 0 }, '', { formula: `ROUND(D${fa2RowNum}*F${fa2RowNum},0)`, result: 0 }]);
+    const rFa3 = split.addRow([4, 'FA 3 (FA)', 'FA', { formula: `D${arRowNum}`, result: mTotal }, 'X', { formula: `IF(3<=G${arRowNum},0.4/G${arRowNum},0)`, result: 0 }, '', { formula: `ROUND(D${fa3RowNum}*F${fa3RowNum},0)`, result: 0 }]);
+
+    const rTot = split.addRow(['', 'TOTAL', '', '', '', { formula: `SUM(F${arRowNum}:F${fa3RowNum})`, result: 1 }, '', { formula: `SUM(H${arRowNum}:H${fa3RowNum})`, result: mTotal }]);
+
+    [rAr, rFa1, rFa2, rFa3].forEach((r) => {
+      r.height = 19;
+      r.getCell(4).numFmt = moneyFormat;
+      r.getCell(5).alignment = { horizontal: 'center' };
+      r.getCell(6).numFmt = '0.00%';
+      r.getCell(8).numFmt = moneyFormat;
+    });
+    rAr.getCell(7).numFmt = '0';
+    rAr.getCell(7).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightGreen}` } };
+    rAr.getCell(7).font = { bold: true, color: { argb: `FF${green}` } };
+    rTot.font = { bold: true, color: { argb: `FF${green}` } };
+    rTot.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightGreen}` } };
+    rTot.getCell(6).numFmt = '0.00%';
+    rTot.getCell(8).numFmt = moneyFormat;
+    addBottomBorders(split, arRowNum, fa3RowNum, 8);
+
+    arRefs.push(`H${arRowNum}`);
+    fa1Refs.push(`H${fa1RowNum}`);
+    fa2Refs.push(`H${fa2RowNum}`);
+    fa3Refs.push(`H${fa3RowNum}`);
+
+    const sig = split.addRow(['', 'DIKETAHUI OLEH: DANDY', '', '', 'DISETUJUI OLEH: BP. EDY']);
+    sig.font = { italic: true, size: 9, color: { argb: 'FF617367' } };
+    split.addRow([]);
+  }
+
+  for (let m = 0; m < 12; m += 1) {
+    const colIdx = m + 2;
+    const colLetter = String.fromCharCode(65 + colIdx - 1);
+    const mTotal = monthlyTotals[m];
+    dashRows[0].getCell(colIdx).value = { formula: arRefs[m], result: Math.round(mTotal * 0.6) };
+    dashRows[1].getCell(colIdx).value = { formula: fa1Refs[m], result: Math.round(mTotal * 0.4) };
+    dashRows[2].getCell(colIdx).value = { formula: fa2Refs[m], result: 0 };
+    dashRows[3].getCell(colIdx).value = { formula: fa3Refs[m], result: 0 };
+    dashTotalRow.getCell(colIdx).value = { formula: `SUM(${colLetter}5:${colLetter}8)`, result: mTotal };
+    dashRows.forEach((r) => { r.getCell(colIdx).numFmt = moneyFormat; });
+    dashTotalRow.getCell(colIdx).numFmt = moneyFormat;
+  }
+
+  dashRows.forEach((r) => {
+    r.height = 20;
+    r.getCell(14).value = { formula: `SUM(B${r.number}:M${r.number})`, result: r === dashRows[0] ? Math.round(sumMonthly * 0.6) : r === dashRows[1] ? Math.round(sumMonthly * 0.4) : 0 };
+    r.getCell(14).numFmt = moneyFormat;
+    r.getCell(14).font = { bold: true };
+  });
+  dashTotalRow.height = 22;
+  dashTotalRow.font = { bold: true, color: { argb: `FF${green}` } };
+  dashTotalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightGreen}` } };
+  dashTotalRow.getCell(14).value = { formula: 'SUM(N5:N8)', result: sumMonthly };
+  dashTotalRow.getCell(14).numFmt = moneyFormat;
+  addBottomBorders(split, 5, 8, 14);
+
+  split.columns = [26, 15, 15, 17, 15, 15, 15, 18, 15, 15, 15, 15, 15, 18].map((width) => ({ width }));
+  split.pageSetup.printArea = `A1:N${split.rowCount}`;
+  setPage(split, data.salesName);
 
   return wb.xlsx.writeBuffer();
-        }
+}
