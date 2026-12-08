@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { calculateCommission, evaluateInvoice } from './commissionRules.js';
+import { calculateCommission, evaluateInvoice, getPaidDiscountRatio } from './commissionRules.js';
 
 const cleanText = (value) => String(value ?? '').replace(/\u00a0/g, ' ').trim();
 const isBlank = (value) => value === null || value === undefined || (typeof value === 'string' && value.trim() === '');
@@ -9,7 +9,7 @@ const invoicePattern = /^\d{2}\.\d{2}\.\d{3}$/;
 const MONTHS = {
   jan: 0, januari: 0, feb: 1, februari: 1, mar: 2, maret: 2, apr: 3, april: 3,
   mei: 4, may: 4, jun: 5, juni: 5, jul: 6, juli: 6, agu: 7, agustus: 7, aug: 7,
-  sep: 8, september: 8, okt: 9, oktober: 9, oct: 9, nov: 10, november: 10, des: 11, desember: 11, dec: 11,
+  sep: 8, september: 8, okt: 9, oktober: 9, oct: 9, nov: 10, nop: 10, november: 10, nopember: 10, des: 11, desember: 11, dec: 11,
 };
 const MONTH_NAMES = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
@@ -198,11 +198,20 @@ export async function parseAccurateOnlyFile(file) {
       : (paymentEligibility.eligible && needsPriceReview)
         ? { ...paymentEligibility, status: 'review', eligible: false, reason: 'Rincian barang atau harga per barang belum lengkap' }
         : paymentEligibility;
+    const itemTotal = invoice.products.reduce((sum, product) => sum + (product.totalPrice || 0), 0);
+    const discountRatio = getPaidDiscountRatio(invoice.invoiceValue, invoice.payment, itemTotal);
     const products = invoice.products.map((product) => {
-      const result = product.hasPrice ? calculateCommission(product.totalPrice, product.name) : { rate: 0, amount: 0 };
-      return { ...product, rate: result.rate, commission: eligibility.eligible ? result.amount : 0 };
+      const grossPrice = product.totalPrice;
+      const adjustedPrice = product.hasPrice ? Math.round(grossPrice * discountRatio) : null;
+      const result = product.hasPrice ? calculateCommission(adjustedPrice, product.name) : { rate: 0, amount: 0 };
+      return {
+        ...product,
+        grossPrice,
+        totalPrice: adjustedPrice,
+        rate: result.rate,
+        commission: eligibility.eligible ? result.amount : 0,
+      };
     });
-    const itemTotal = products.reduce((sum, product) => sum + (product.totalPrice || 0), 0);
     return {
       ...invoice,
       eligibility,
@@ -232,7 +241,7 @@ export async function parseAccurateOnlyFile(file) {
   if (missingPaymentDateCount) warnings.push(`${missingPaymentDateCount} invoice tampak lunas tetapi tanggal pelunasan kosong. Invoice non-Azalea tersebut ditahan untuk pemeriksaan batas 70 hari.`);
   if (reviewInvoices.length) warnings.push(`${reviewInvoices.length} invoice berstatus Perlu Review. Buka tab Status per Invoice dan Sheet3 untuk melihat alasan pada setiap nomor faktur.`);
   if (missingPriceInvoices.length) warnings.push(`${missingPriceInvoices.length} invoice eligible belum memiliki harga lengkap per barang.`);
-  if (grossNetMismatches.length) warnings.push(`${grossNetMismatches.length} invoice memiliki jumlah Total Harga barang berbeda dari Nilai Faktur. Periksa kemungkinan diskon/potongan; komisi tetap memakai Total Harga per barang.`);
+  if (grossNetMismatches.length) warnings.push(`${grossNetMismatches.length} invoice memiliki jumlah Total Harga barang berbeda dari Nilai Faktur (diskon/potongan). Komisi per barang telah disesuaikan secara proporsional dengan nilai yang dibayarkan.`);
 
   return {
     sourceFileName: file.name,
@@ -257,4 +266,4 @@ export async function parseAccurateOnlyFile(file) {
     criticalIssueCount: new Set(criticalIssues).size,
     warnings,
   };
-}
+      }
