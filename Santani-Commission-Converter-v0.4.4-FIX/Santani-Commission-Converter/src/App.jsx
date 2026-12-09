@@ -18,6 +18,16 @@ const parseNumericInput = (raw) => {
 const formatNumericInput = (val) => (Number(val) > 0 ? number(val) : '');
 const MONTH_SHORTS = ['JAN', 'FEB', 'MAR', 'APR', 'MEI', 'JUN', 'JUL', 'AGU', 'SEP', 'OKT', 'NOV', 'DES'];
 const MONTH_FULLS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+const MAX_FA = 5;
+const evenFaPercents = (count) => {
+  const c = Math.max(1, Math.min(MAX_FA, Number(count || 1)));
+  const each = Math.round((40 / c) * 100) / 100;
+  return Array.from({ length: MAX_FA }, (_, idx) => {
+    if (idx >= c) return 0;
+    if (idx === c - 1) return Math.round((40 - each * (c - 1)) * 100) / 100;
+    return each;
+  });
+};
 const dateText = (value) => value ? new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }).format(value) : '—';
 const statusMeta = {
   eligible: { label: 'Lunas ≤ 70 hari', tone: 'good' },
@@ -76,7 +86,8 @@ export default function App() {
   const [success, setSuccess] = useState('');
   const [monthlyTotals, setMonthlyTotals] = useState(() => Array(12).fill(0));
   const [monthlyFaCounts, setMonthlyFaCounts] = useState(() => Array(12).fill(1));
-  const [faNames, setFaNames] = useState(['FA 1', 'FA 2', 'FA 3']);
+  const [monthlyFaPercents, setMonthlyFaPercents] = useState(() => Array.from({ length: 12 }, () => evenFaPercents(1)));
+  const [faNames, setFaNames] = useState(['FA 1', 'FA 2', 'FA 3', 'FA 4', 'FA 5']);
 
   const data = useMemo(() => parsedData ? { ...parsedData, salesName: salesName.trim() || parsedData.salesName || 'Nama sales belum diisi' } : null, [parsedData, salesName]);
   const detailRows = useMemo(() => data?.eligibleInvoices.flatMap((invoice) => invoice.products.map((product) => ({
@@ -143,7 +154,7 @@ export default function App() {
     if (!data || (data.criticalIssueCount > 0 && !acknowledgeReview)) return;
     setBusy(true); setError('');
     try {
-      const workbookData = { ...data, arFaConfig: { monthlyTotals, monthlyFaCounts, faNames } };
+      const workbookData = { ...data, arFaConfig: { monthlyTotals, monthlyFaCounts, monthlyFaPercents, faNames } };
       const buffer = await exportCommissionWorkbook(workbookData);
       const url = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
       const anchor = document.createElement('a');
@@ -161,7 +172,7 @@ export default function App() {
 
   function resetAll() {
     setFile(null); setParsedData(null); setSalesName(''); setError(''); setSuccess(''); setSearch(''); setAcknowledgeReview(false); setSingleSalesConfirmed(false); setPage(1);
-    setMonthlyTotals(Array(12).fill(0)); setMonthlyFaCounts(Array(12).fill(1));
+    setMonthlyTotals(Array(12).fill(0)); setMonthlyFaCounts(Array(12).fill(1)); setMonthlyFaPercents(Array.from({ length: 12 }, () => evenFaPercents(1)));
     if (fileInput.current) fileInput.current.value = '';
   }
 
@@ -187,6 +198,23 @@ export default function App() {
   const donutColors = ['#24a35d', '#9c78db', '#f2ad33', '#b8c5c2', '#ed6a67'];
   let donutCursor = 0;
   const donutGradient = data ? `conic-gradient(${donutParts.map((value, index) => { const start = donutCursor; donutCursor += statusTotal ? value / statusTotal * 100 : 0; return `${donutColors[index]} ${start}% ${donutCursor}%`; }).join(', ')})` : 'conic-gradient(#e8efea 0 100%)';
+
+  const summaryRows = [
+    {
+      label: `${(salesName.trim() || parsedData?.salesName || 'AR').toUpperCase()} (AR)`,
+      vals: monthlyTotals.map((t) => Math.round(t * 0.6)),
+    },
+    ...[0, 1, 2, 3, 4].map((faIdx) => ({
+      label: `${(faNames[faIdx] || `FA ${faIdx + 1}`).toUpperCase()} (FA)`,
+      vals: monthlyTotals.map((t, m) => {
+        const c = Math.max(1, Math.min(MAX_FA, Number(monthlyFaCounts[m] || 1)));
+        const pct = (monthlyFaPercents[m]?.[faIdx] ?? evenFaPercents(c)[faIdx]) || 0;
+        return faIdx < c ? Math.round((t * pct) / 100) : 0;
+      }),
+    })),
+  ];
+  const summaryMonthTotals = monthlyTotals.map((_, m) => summaryRows.reduce((s, r) => s + r.vals[m], 0));
+  const summaryGrandTotal = summaryMonthTotals.reduce((a, b) => a + b, 0);
 
   return (
     <div className="app-shell">
@@ -328,7 +356,7 @@ export default function App() {
             <div>
               <span className="eyebrow">DASHBOARD OTOMATIS · PEMBAGIAN AR & FA</span>
               <h2>Pembagian Komisi Per Bulan (60% AR / 40% FA)</h2>
-              <p>Nominal otomatis terisi dari hasil perhitungan dan bisa diedit langsung (format ribuan titik/koma otomatis).</p>
+              <p>Nominal otomatis terisi dari hasil perhitungan, mendukung hingga 5 FA dengan persentase yang bisa diatur manual (total FA 40%).</p>
             </div>
             <div className="fa-names-bar">
               {faNames.map((name, idx) => (
@@ -352,18 +380,21 @@ export default function App() {
                   <th>Bulan</th>
                   <th>Total Komisi (Rp)</th>
                   <th>Jumlah FA</th>
+                  <th>Total FA</th>
                   <th>{salesName.trim() || parsedData?.salesName || 'AR'} (60%)</th>
-                  <th>{faNames[0] || 'FA 1'}</th>
-                  <th>{faNames[1] || 'FA 2'}</th>
-                  <th>{faNames[2] || 'FA 3'}</th>
+                  {faNames.map((name, idx) => (
+                    <th key={idx} className="numeric">{name || `FA ${idx + 1}`}</th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
                 {MONTH_FULLS.map((mName, m) => {
                   const total = monthlyTotals[m] || 0;
-                  const faCount = Math.max(1, Math.min(3, Number(monthlyFaCounts[m] || 1)));
+                  const faCount = Math.max(1, Math.min(MAX_FA, Number(monthlyFaCounts[m] || 1)));
+                  const pcts = monthlyFaPercents[m] || evenFaPercents(faCount);
+                  const faPctSum = pcts.slice(0, faCount).reduce((a, b) => a + Number(b || 0), 0);
+                  const isPctOk = Math.abs(faPctSum - 40) < 0.05;
                   const arShare = Math.round(total * 0.6);
-                  const faEach = Math.round((total * 0.4) / faCount);
                   return (
                     <tr key={mName}>
                       <td className="mono">{mName}</td>
@@ -387,17 +418,52 @@ export default function App() {
                           onChange={(e) => {
                             const count = Number(e.target.value);
                             setMonthlyFaCounts((prev) => prev.map((v, i) => (i === m ? count : v)));
+                            setMonthlyFaPercents((prev) => prev.map((row, i) => (i === m ? evenFaPercents(count) : row)));
                           }}
                         >
                           <option value={1}>1 FA</option>
                           <option value={2}>2 FA</option>
                           <option value={3}>3 FA</option>
+                          <option value={4}>4 FA</option>
+                          <option value={5}>5 FA</option>
                         </select>
                       </td>
+                      <td>
+                        <span className={`fa-pct-badge ${isPctOk ? 'ok' : 'warn'}`}>
+                          {Number(faPctSum.toFixed(2)).toString().replace('.', ',')}%
+                        </span>
+                      </td>
                       <td className="numeric strong-number">{rupiah(arShare)}</td>
-                      <td className="numeric">{rupiah(faCount >= 1 ? faEach : 0)}</td>
-                      <td className="numeric">{rupiah(faCount >= 2 ? faEach : 0)}</td>
-                      <td className="numeric">{rupiah(faCount >= 3 ? faEach : 0)}</td>
+                      {[0, 1, 2, 3, 4].map((faIdx) => {
+                        if (faIdx >= faCount) {
+                          return <td key={faIdx} className="numeric"><span className="muted-dash">—</span></td>;
+                        }
+                        const pct = Number(pcts[faIdx] || 0);
+                        const faVal = Math.round((total * pct) / 100);
+                        return (
+                          <td key={faIdx} className="numeric">
+                            <div className="fa-cell-box">
+                              <label className="fa-pct-wrap">
+                                <input
+                                  className="percent-input"
+                                  type="number"
+                                  min="0"
+                                  max="40"
+                                  step="0.5"
+                                  value={pct}
+                                  onChange={(e) => {
+                                    const raw = Number(e.target.value);
+                                    const clamped = Number.isNaN(raw) ? 0 : Math.max(0, Math.min(40, raw));
+                                    setMonthlyFaPercents((prev) => prev.map((row, i) => (i === m ? row.map((v, j) => (j === faIdx ? clamped : v)) : row)));
+                                  }}
+                                />
+                                <span>%</span>
+                              </label>
+                              <small>{rupiah(faVal)}</small>
+                            </div>
+                          </td>
+                        );
+                      })}
                     </tr>
                   );
                 })}
@@ -408,7 +474,7 @@ export default function App() {
           <div className="arfa-summary-wrap">
             <div className="subsection-heading">
               <h3><span className="mini-leaf">✿</span> Summary Rincian Total Komisi AR & FA (Jan s/d Des)</h3>
-              <small>Total Tahun: {rupiah(monthlyTotals.reduce((a, b) => a + b, 0))}</small>
+              <small>Total Tahun: {rupiah(summaryGrandTotal)}</small>
             </div>
             <div className="table-scroll">
               <table className="detail-table arfa-summary-table">
@@ -420,19 +486,7 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody>
-                  {[
-                    {
-                      label: `${(salesName.trim() || parsedData?.salesName || 'AR').toUpperCase()} (AR)`,
-                      vals: monthlyTotals.map((t) => Math.round(t * 0.6)),
-                    },
-                    ...[0, 1, 2].map((faIdx) => ({
-                      label: `${(faNames[faIdx] || `FA ${faIdx + 1}`).toUpperCase()} (FA)`,
-                      vals: monthlyTotals.map((t, m) => {
-                        const c = Math.max(1, Math.min(3, Number(monthlyFaCounts[m] || 1)));
-                        return faIdx < c ? Math.round((t * 0.4) / c) : 0;
-                      }),
-                    })),
-                  ].map((row) => (
+                  {summaryRows.map((row) => (
                     <tr key={row.label}>
                       <td className="mono">{row.label}</td>
                       {row.vals.map((v, i) => <td key={i} className="numeric">{v ? rupiah(v) : '—'}</td>)}
@@ -441,11 +495,21 @@ export default function App() {
                   ))}
                   <tr className="rate-total">
                     <td>TOTAL</td>
-                    {monthlyTotals.map((t, i) => <td key={i} className="numeric">{t ? rupiah(t) : '—'}</td>)}
-                    <td className="numeric">{rupiah(monthlyTotals.reduce((a, b) => a + b, 0))}</td>
+                    {summaryMonthTotals.map((t, i) => <td key={i} className="numeric">{t ? rupiah(t) : '—'}</td>)}
+                    <td className="numeric">{rupiah(summaryGrandTotal)}</td>
                   </tr>
                 </tbody>
               </table>
+            </div>
+            <div className="summary-signatures">
+              <div>
+                <span>Dibuat oleh,</span>
+                <b>DANDY</b>
+              </div>
+              <div>
+                <span>Disetujui oleh,</span>
+                <b>BP. EDY</b>
+              </div>
             </div>
           </div>
         </section>
