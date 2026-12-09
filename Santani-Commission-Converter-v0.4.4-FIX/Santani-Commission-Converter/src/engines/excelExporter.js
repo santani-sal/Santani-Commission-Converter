@@ -5,6 +5,12 @@ const dateFormat = 'dd mmm yyyy';
 const green = '174B36';
 const lightGreen = 'EAF4EC';
 const borderColor = 'DDE8DF';
+const gridBorder = {
+  top: { style: 'thin', color: { argb: 'FFB9CEC0' } },
+  left: { style: 'thin', color: { argb: 'FFB9CEC0' } },
+  bottom: { style: 'thin', color: { argb: 'FFB9CEC0' } },
+  right: { style: 'thin', color: { argb: 'FFB9CEC0' } },
+};
 
 function styleTitle(row, size = 15) {
   row.font = { name: 'Aptos', bold: true, size, color: { argb: `FF${green}` } };
@@ -143,7 +149,7 @@ export async function exportCommissionWorkbook(data) {
         for (let c = 7; c <= 11; c += 1) {
           const cell = itemRow.getCell(c);
           cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } };
-          cell.border = { bottom: { style: 'hair', color: { argb: `FF${borderColor}` } } };
+          cell.border = gridBorder;
           if (!invoice.eligibility.eligible) {
             cell.font = { color: { argb: isSpecial ? 'FF9E7B42' : 'FF7A857E' } };
           } else if (isSpecial) {
@@ -162,6 +168,7 @@ export async function exportCommissionWorkbook(data) {
         grossRow.getCell(7).font = { bold: true };
         grossRow.getCell(8).numFmt = moneyFormat;
         grossRow.getCell(8).font = { bold: true };
+        for (let c = 7; c <= 11; c += 1) grossRow.getCell(c).border = gridBorder;
 
         const effRate = invoice.eligibility.eligible ? 0.002 : 0;
         const discComm = Math.round(-discountAmount * effRate);
@@ -178,6 +185,7 @@ export async function exportCommissionWorkbook(data) {
         discRow.getCell(9).alignment = { horizontal: 'center' };
         discRow.getCell(10).numFmt = '0.00%';
         discRow.getCell(11).numFmt = moneyFormat;
+        for (let c = 7; c <= 11; c += 1) discRow.getCell(c).border = gridBorder;
         commissionRefs.push(`K${discRow.number}`);
         groupCommissionSum += invoice.eligibility.eligible ? grossCommission + discComm : 0;
       } else {
