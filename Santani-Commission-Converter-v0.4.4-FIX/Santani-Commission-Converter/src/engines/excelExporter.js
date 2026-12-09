@@ -6,10 +6,10 @@ const green = '174B36';
 const lightGreen = 'EAF4EC';
 const borderColor = 'DDE8DF';
 const gridBorder = {
-  top: { style: 'thin', color: { argb: 'FFB9CEC0' } },
-  left: { style: 'thin', color: { argb: 'FFB9CEC0' } },
-  bottom: { style: 'thin', color: { argb: 'FFB9CEC0' } },
-  right: { style: 'thin', color: { argb: 'FFB9CEC0' } },
+  top: { style: 'thin', color: { argb: 'FF2F4538' } },
+  left: { style: 'thin', color: { argb: 'FF2F4538' } },
+  bottom: { style: 'thin', color: { argb: 'FF2F4538' } },
+  right: { style: 'thin', color: { argb: 'FF2F4538' } },
 };
 
 function styleTitle(row, size = 15) {
@@ -71,6 +71,9 @@ export async function exportCommissionWorkbook(data) {
   detail.mergeCells('A2:J2'); detail.getCell('A2').value = `LAPORAN KOMISI ${String(data.salesName || '').toUpperCase()} · ${String(data.period.label || '').toUpperCase()}`; styleTitle(detail.getRow(2), 12);
   detail.mergeCells('A3:K3'); detail.getCell('A3').value = 'Template Laporan Komisi (perkalian & total otomatis per faktur dan per pelanggan).';
   detail.getCell('A3').font = { italic: true, color: { argb: 'FF617367' }, size: 9 };
+  detail.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+  detail.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
+  detail.getCell('A3').alignment = { horizontal: 'center', vertical: 'middle' };
   detail.addRow([]);
 
   const customerGroups = groupInvoicesByCustomer(data.invoices);
