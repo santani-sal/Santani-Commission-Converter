@@ -240,7 +240,8 @@ export async function exportCommissionWorkbook(data) {
   setPage(detail, data.salesName);
 
   const summary = wb.addWorksheet('Sheet2 - Rekap');
-  summary.mergeCells('A1:D1'); summary.getCell('A1').value = 'REKAPITULASI KOMISI SALES'; styleTitle(summary.getRow(1), 16);
+  summary.mergeCells('A1:C1'); summary.getCell('A1').value = 'REKAPITULASI KOMISI SALES'; styleTitle(summary.getRow(1), 16);
+  summary.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
   summary.addRows([
     ['Nama Sales', data.salesName],
     ['Periode', data.period.label],
@@ -272,8 +273,10 @@ export async function exportCommissionWorkbook(data) {
 
   const validation = wb.addWorksheet('Sheet3 - Validasi', { views: [{ state: 'frozen', ySplit: 4 }] });
   validation.mergeCells('A1:F1'); validation.getCell('A1').value = 'VALIDASI DATA & STATUS INVOICE'; styleTitle(validation.getRow(1), 16);
+  validation.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
   validation.mergeCells('A2:F2'); validation.getCell('A2').value = 'Periksa semua baris berstatus Perlu Review sebelum laporan dijadikan final.';
   validation.getCell('A2').font = { italic: true, color: { argb: 'FF8B5A21' }, size: 10 };
+  validation.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
   validation.addRow([]);
   validation.addRow(['No. Faktur', 'Nama Pelanggan', 'Nilai Faktur', 'Pembayaran', 'Status', 'Catatan']);
   styleHeader(validation.getRow(4));
@@ -339,46 +342,57 @@ export async function exportCommissionWorkbook(data) {
     }
   }
 
-  split.mergeCells('A1:N1'); split.getCell('A1').value = `RINCIAN TOTAL KOMISI AR REGION ${salesUpper} PER JAN S/D DES ${yearLabel}`; styleTitle(split.getRow(1), 15);
-  split.mergeCells('A2:N2'); split.getCell('A2').value = 'Dashboard otomatis terhubung ke rincian per bulan di bawah. Ubah "Jumlah FA" (1-5) atau "Porsi" (%) di masing-masing bulan.';
-  split.getCell('A2').font = { italic: true, color: { argb: 'FF617367' }, size: 9 };
-  split.addRow([]);
+  let activeMonths = [];
+  for (let m = 0; m < 12; m += 1) {
+    if (monthlyTotals[m] > 0) activeMonths.push(m);
+  }
+  if (activeMonths.length === 0) {
+    const fallbackIdx = monthFulls.findIndex((m) => String(data.period?.month || '').toUpperCase() === m);
+    activeMonths = [fallbackIdx >= 0 ? fallbackIdx : 0];
+  }
+  const activeFaMax = Math.max(
+    1,
+    ...activeMonths.map((m) => Math.max(1, Math.min(maxFa, Number(faCounts[m] || 1)))),
+  );
+  const firstActiveM = activeMonths[0];
+  const lastActiveM = activeMonths[activeMonths.length - 1];
+  const periodTitle = activeMonths.length === 1
+    ? `${monthShorts[firstActiveM]} ${yearLabel}`
+    : `${monthShorts[firstActiveM]} S/D ${monthShorts[lastActiveM]} ${yearLabel}`;
 
-  const dashHeader = split.addRow(['SALES, AGRO & FA', ...monthShorts, 'TOTAL KOMISI']);
-  styleHeader(dashHeader);
-  const dashRows = [
-    split.addRow([`${salesUpper} (AR)`]),
-    ...Array.from({ length: maxFa }, (_, i) => split.addRow([`${faNames[i] || `FA ${i + 1}`} (FA)`])),
-  ];
-  const dashTotalRow = split.addRow(['TOTAL']);
-  split.addRow([]);
-  const sumSigTop = split.addRow(['Dibuat oleh,', '', '', '', '', '', '', '', '', '', '', 'Disetujui oleh,']);
-  sumSigTop.font = { size: 9, color: { argb: 'FF526458' } };
-  split.addRow([]);
-  split.addRow([]);
-  const sumSigBot = split.addRow(['DANDY', '', '', '', '', '', '', '', '', '', '', 'BP. EDY']);
-  sumSigBot.font = { bold: true, underline: true, size: 10, color: { argb: `FF${green}` } };
+  split.mergeCells('A1:H1');
+  split.getCell('A1').value = `PEMBAGIAN KOMISI AR REGION ${salesUpper} (${periodTitle})`;
+  styleTitle(split.getRow(1), 15);
+  split.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+  split.mergeCells('A2:H2');
+  split.getCell('A2').value = 'Rincian per bulan aktif. Ubah "Jumlah FA" (1-5) atau "Porsi" (%) di masing-masing bulan.';
+  split.getCell('A2').font = { italic: true, color: { argb: 'FF617367' }, size: 9 };
+  split.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
   split.addRow([]);
 
   const arRefs = [];
-  const faRefs = Array.from({ length: maxFa }, () => []);
+  const faRefs = Array.from({ length: activeFaMax }, () => []);
 
-  for (let m = 0; m < 12; m += 1) {
+  for (const m of activeMonths) {
     const mTotal = monthlyTotals[m];
     const mFaCount = Math.max(1, Math.min(maxFa, Number(faCounts[m] || 1)));
     const mPcts = faPercents[m];
     const titleRow = split.addRow([`TOTAL KOMISI AR REGION ${salesUpper} PER ${monthFulls[m]} ${yearLabel}`]);
+    split.mergeCells(`A${titleRow.number}:H${titleRow.number}`);
     titleRow.font = { bold: true, size: 11, color: { argb: `FF${green}` } };
+    titleRow.alignment = { horizontal: 'center', vertical: 'middle' };
 
     const hdr = split.addRow(['No.', 'Nama', 'Jabatan', 'Total Komisi Bulan', 'X', 'Porsi', 'Jumlah FA', 'Nilai Komisi (Rp)']);
     styleHeader(hdr);
 
     const arRowNum = split.rowCount + 1;
-    const lastFaRowNum = arRowNum + maxFa;
+    const lastFaRowNum = arRowNum + activeFaMax;
 
     const rAr = split.addRow([1, `${salesUpper} (AR)`, 'AR', mTotal, 'X', 0.6, mFaCount, { formula: `ROUND(D${arRowNum}*F${arRowNum},0)`, result: Math.round(mTotal * 0.6) }]);
+    arRefs.push(`'Sheet4 - Pembagian AR-FA'!H${arRowNum}`);
+
     const faRows = [];
-    for (let i = 0; i < maxFa; i += 1) {
+    for (let i = 0; i < activeFaMax; i += 1) {
       const rNum = arRowNum + 1 + i;
       const pct = i < mFaCount ? Number(mPcts[i] || 0) : 0;
       const porsi = pct / 100;
@@ -394,7 +408,7 @@ export async function exportCommissionWorkbook(data) {
         { formula: `ROUND(D${rNum}*F${rNum},0)`, result: val },
       ]);
       faRows.push(rFa);
-      faRefs[i].push(`H${rNum}`);
+      faRefs[i].push(`'Sheet4 - Pembagian AR-FA'!H${rNum}`);
     }
 
     const porsiSum = 0.6 + mPcts.slice(0, mFaCount).reduce((s, p) => s + Number(p || 0) / 100, 0);
@@ -417,8 +431,6 @@ export async function exportCommissionWorkbook(data) {
     rTot.getCell(8).numFmt = moneyFormat;
     addBottomBorders(split, arRowNum, lastFaRowNum, 8);
 
-    arRefs.push(`H${arRowNum}`);
-
     const mSigTop = split.addRow(['', 'Dibuat oleh,', '', '', '', 'Disetujui oleh,']);
     mSigTop.font = { size: 9, color: { argb: 'FF526458' } };
     split.addRow([]);
@@ -428,25 +440,58 @@ export async function exportCommissionWorkbook(data) {
     split.addRow([]);
   }
 
-  const dashTotalsByRole = Array(1 + maxFa).fill(0);
-  for (let m = 0; m < 12; m += 1) {
-    const colIdx = m + 2;
-    const colLetter = String.fromCharCode(65 + colIdx - 1);
+  split.columns = [8, 26, 12, 20, 6, 12, 12, 20].map((width) => ({ width }));
+  split.pageSetup.printArea = `A1:H${split.rowCount}`;
+  setPage(split, data.salesName);
+
+  const summarySheet = wb.addWorksheet('Sheet5 - Summary AR-FA');
+  const totalColIdx = activeMonths.length + 2;
+  const lastCol = String.fromCharCode(64 + totalColIdx);
+  const lastMonthCol = String.fromCharCode(64 + activeMonths.length + 1);
+
+  summarySheet.mergeCells(`A1:${lastCol}1`);
+  summarySheet.getCell('A1').value = `RINCIAN TOTAL KOMISI AR REGION ${salesUpper} PER ${periodTitle}`;
+  styleTitle(summarySheet.getRow(1), 15);
+  summarySheet.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+
+  summarySheet.mergeCells(`A2:${lastCol}2`);
+  summarySheet.getCell('A2').value = 'Dashboard otomatis terhubung ke rincian per bulan di Sheet4 - Pembagian AR-FA.';
+  summarySheet.getCell('A2').font = { italic: true, color: { argb: 'FF617367' }, size: 9 };
+  summarySheet.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
+  summarySheet.addRow([]);
+
+  const activeMonthLabels = activeMonths.map((m) => monthShorts[m]);
+  const dashHeader = summarySheet.addRow(['SALES, AGRO & FA', ...activeMonthLabels, 'TOTAL KOMISI']);
+  styleHeader(dashHeader);
+
+  const firstDashRow = summarySheet.rowCount + 1;
+  const dashRows = [
+    summarySheet.addRow([`${salesUpper} (AR)`]),
+    ...Array.from({ length: activeFaMax }, (_, i) => summarySheet.addRow([`${faNames[i] || `FA ${i + 1}`} (FA)`])),
+  ];
+  const lastDashRow = firstDashRow + activeFaMax;
+  const dashTotalRow = summarySheet.addRow(['TOTAL']);
+
+  const dashTotalsByRole = Array(1 + activeFaMax).fill(0);
+  for (let idx = 0; idx < activeMonths.length; idx += 1) {
+    const m = activeMonths[idx];
+    const colIdx = idx + 2;
+    const colLetter = String.fromCharCode(64 + colIdx);
     const mTotal = monthlyTotals[m];
     const mFaCount = Math.max(1, Math.min(maxFa, Number(faCounts[m] || 1)));
     const mPcts = faPercents[m];
     const arVal = Math.round(mTotal * 0.6);
     dashTotalsByRole[0] += arVal;
-    dashRows[0].getCell(colIdx).value = { formula: arRefs[m], result: arVal };
+    dashRows[0].getCell(colIdx).value = { formula: arRefs[idx], result: arVal };
     let monthCommSum = arVal;
-    for (let i = 0; i < maxFa; i += 1) {
+    for (let i = 0; i < activeFaMax; i += 1) {
       const pct = i < mFaCount ? Number(mPcts[i] || 0) : 0;
       const faVal = Math.round(mTotal * (pct / 100));
       dashTotalsByRole[i + 1] += faVal;
       monthCommSum += faVal;
-      dashRows[i + 1].getCell(colIdx).value = { formula: faRefs[i][m], result: faVal };
+      dashRows[i + 1].getCell(colIdx).value = { formula: faRefs[i][idx], result: faVal };
     }
-    dashTotalRow.getCell(colIdx).value = { formula: `SUM(${colLetter}5:${colLetter}10)`, result: monthCommSum };
+    dashTotalRow.getCell(colIdx).value = { formula: `SUM(${colLetter}${firstDashRow}:${colLetter}${lastDashRow})`, result: monthCommSum };
     dashRows.forEach((r) => { r.getCell(colIdx).numFmt = moneyFormat; });
     dashTotalRow.getCell(colIdx).numFmt = moneyFormat;
   }
@@ -454,20 +499,38 @@ export async function exportCommissionWorkbook(data) {
   const grandDashTotal = dashTotalsByRole.reduce((a, b) => a + b, 0);
   dashRows.forEach((r, idx) => {
     r.height = 20;
-    r.getCell(14).value = { formula: `SUM(B${r.number}:M${r.number})`, result: dashTotalsByRole[idx] };
-    r.getCell(14).numFmt = moneyFormat;
-    r.getCell(14).font = { bold: true };
+    r.getCell(totalColIdx).value = { formula: `SUM(B${r.number}:${lastMonthCol}${r.number})`, result: dashTotalsByRole[idx] };
+    r.getCell(totalColIdx).numFmt = moneyFormat;
+    r.getCell(totalColIdx).font = { bold: true };
   });
   dashTotalRow.height = 22;
   dashTotalRow.font = { bold: true, color: { argb: `FF${green}` } };
   dashTotalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightGreen}` } };
-  dashTotalRow.getCell(14).value = { formula: 'SUM(N5:N10)', result: grandDashTotal };
-  dashTotalRow.getCell(14).numFmt = moneyFormat;
-  addBottomBorders(split, 5, 10, 14);
+  dashTotalRow.getCell(totalColIdx).value = { formula: `SUM(${lastCol}${firstDashRow}:${lastCol}${lastDashRow})`, result: grandDashTotal };
+  dashTotalRow.getCell(totalColIdx).numFmt = moneyFormat;
+  addBottomBorders(summarySheet, firstDashRow, lastDashRow, totalColIdx);
 
-  split.columns = [26, 15, 15, 17, 15, 15, 15, 18, 15, 15, 15, 15, 15, 18].map((width) => ({ width }));
-  split.pageSetup.printArea = `A1:N${split.rowCount}`;
-  setPage(split, data.salesName);
+  summarySheet.addRow([]);
+  const sumSigTopVals = Array(totalColIdx).fill('');
+  sumSigTopVals[0] = 'Dibuat oleh,';
+  sumSigTopVals[totalColIdx - 1] = 'Disetujui oleh,';
+  const sumSigTop = summarySheet.addRow(sumSigTopVals);
+  sumSigTop.font = { size: 9, color: { argb: 'FF526458' } };
+  summarySheet.addRow([]);
+  summarySheet.addRow([]);
+  const sumSigBotVals = Array(totalColIdx).fill('');
+  sumSigBotVals[0] = 'DANDY';
+  sumSigBotVals[totalColIdx - 1] = 'BP. EDY';
+  const sumSigBot = summarySheet.addRow(sumSigBotVals);
+  sumSigBot.font = { bold: true, underline: true, size: 10, color: { argb: `FF${green}` } };
+
+  summarySheet.columns = [
+    { width: 28 },
+    ...activeMonths.map(() => ({ width: 17 })),
+    { width: 20 },
+  ];
+  summarySheet.pageSetup.printArea = `A1:${lastCol}${summarySheet.rowCount}`;
+  setPage(summarySheet, data.salesName);
 
   return wb.xlsx.writeBuffer();
-                                                                                                                                                                                                                                                                                                                       }
+         }
