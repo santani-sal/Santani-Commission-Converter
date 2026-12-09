@@ -134,9 +134,10 @@ export async function exportCommissionWorkbook(data) {
         itemRow.getCell(11).numFmt = moneyFormat;
         itemRow.height = 20;
 
+        const isSpecial = product.rate === 0.0005;
         const rowBg = !invoice.eligibility.eligible
           ? 'FFF2F4F3'
-          : rate === 0.0005
+          : isSpecial
             ? 'FFFFF7CC'
             : (pIdx % 2 === 1 ? 'FFF4FAF6' : 'FFFFFFFF');
         for (let c = 7; c <= 11; c += 1) {
@@ -144,7 +145,9 @@ export async function exportCommissionWorkbook(data) {
           cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } };
           cell.border = { bottom: { style: 'hair', color: { argb: `FF${borderColor}` } } };
           if (!invoice.eligibility.eligible) {
-            cell.font = { color: { argb: 'FF7A857E' } };
+            cell.font = { color: { argb: isSpecial ? 'FF9E7B42' : 'FF7A857E' } };
+          } else if (isSpecial) {
+            cell.font = { bold: true, color: { argb: 'FF8B4500' } };
           }
         }
         commissionRefs.push(`K${itemRow.number}`);
@@ -160,41 +163,23 @@ export async function exportCommissionWorkbook(data) {
         grossRow.getCell(8).numFmt = moneyFormat;
         grossRow.getCell(8).font = { bold: true };
 
-        const rateGroups = [0.002, 0.0005]
-          .map((r) => ({
-            rate: r,
-            gross: invoice.products
-              .filter((p) => p.rate === r)
-              .reduce((s, p) => s + Number(p.grossPrice ?? p.totalPrice ?? 0), 0),
-          }))
-          .filter((g) => g.gross > 0);
-
-        let allocatedDisc = 0;
-        let totalDiscComm = 0;
-        rateGroups.forEach((g, idx) => {
-          const share = idx === rateGroups.length - 1
-            ? discountAmount - allocatedDisc
-            : Math.round((discountAmount * g.gross) / grossTotal);
-          allocatedDisc += share;
-          const effRate = invoice.eligibility.eligible ? g.rate : 0;
-          const discComm = Math.round(-share * effRate);
-          totalDiscComm += discComm;
-          const discRow = detail.addRow([
-            '', '', '', '', '', '',
-            rateGroups.length > 1 ? `DISC (${(g.rate * 100).toFixed(2).replace('.', ',')}%)` : 'DISC',
-            -share,
-            'X',
-            effRate,
-            { formula: `ROUND(H${detail.rowCount + 1}*J${detail.rowCount + 1},0)`, result: discComm },
-          ]);
-          discRow.getCell(7).font = { bold: true, color: { argb: 'FF8B5A21' } };
-          discRow.getCell(8).numFmt = moneyFormat;
-          discRow.getCell(9).alignment = { horizontal: 'center' };
-          discRow.getCell(10).numFmt = '0.00%';
-          discRow.getCell(11).numFmt = moneyFormat;
-          commissionRefs.push(`K${discRow.number}`);
-        });
-        groupCommissionSum += invoice.eligibility.eligible ? grossCommission + totalDiscComm : 0;
+        const effRate = invoice.eligibility.eligible ? 0.002 : 0;
+        const discComm = Math.round(-discountAmount * effRate);
+        const discRow = detail.addRow([
+          '', '', '', '', '', '',
+          'DISC',
+          -discountAmount,
+          'X',
+          effRate,
+          { formula: `ROUND(H${detail.rowCount + 1}*J${detail.rowCount + 1},0)`, result: discComm },
+        ]);
+        discRow.getCell(7).font = { bold: true, color: { argb: 'FF8B5A21' } };
+        discRow.getCell(8).numFmt = moneyFormat;
+        discRow.getCell(9).alignment = { horizontal: 'center' };
+        discRow.getCell(10).numFmt = '0.00%';
+        discRow.getCell(11).numFmt = moneyFormat;
+        commissionRefs.push(`K${discRow.number}`);
+        groupCommissionSum += invoice.eligibility.eligible ? grossCommission + discComm : 0;
       } else {
         groupCommissionSum += invoice.eligibility.eligible ? grossCommission : 0;
       }
