@@ -14,11 +14,13 @@ const MONTHS = {
 const MONTH_NAMES = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
 function parseDate(value) {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime()) || value.getFullYear() < 2010) return null;
     return new Date(value.getFullYear(), value.getMonth(), value.getDate());
   }
+  if (typeof value === 'number') return null;
   const source = cleanText(value);
-  if (!source) return null;
+  if (!source || /^-+$/.test(source) || /^\d+(?:[.,]\d+)?$/.test(source)) return null;
 
   let match = source.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
   if (match && MONTHS[match[2].toLowerCase()] !== undefined) {
@@ -29,8 +31,10 @@ function parseDate(value) {
   match = source.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (match) return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
 
+  if (!(/[A-Za-z]{3}/.test(source) && /\b20\d{2}\b/.test(source))) return null;
   const parsed = new Date(source);
-  return Number.isNaN(parsed.getTime()) ? null : new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+  if (Number.isNaN(parsed.getTime()) || parsed.getFullYear() < 2010) return null;
+  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
 }
 
 function parseMoney(value) {
@@ -117,7 +121,7 @@ function parseInvoiceRow(row, customerName, customerId) {
     dueDate: dates[1] || null,
     invoiceValue: amounts[0] ?? 0,
     payment: amounts[1] ?? 0,
-    paymentDate: dates[2] || null,
+    paymentDate: (amounts[1] ?? 0) > 0 ? (dates[2] || null) : null,
     customerName,
     customerId,
     products: [],
@@ -213,13 +217,15 @@ export async function parseAccurateOnlyFile(file) {
     const normalRatio = discountAmount > 0 && normalGrossTotal > discountAmount
       ? (normalGrossTotal - discountAmount) / normalGrossTotal
       : 1;
+    const isCbd = Boolean(eligibility.isCbd);
+    const normalRate = getCommissionRate('__NORMAL__', { isCbd });
     const products = invoice.products.map((product) => {
       const grossPrice = product.totalPrice;
-      const rate = product.hasPrice ? getCommissionRate(product.name) : 0;
+      const baseRate = product.hasPrice ? getCommissionRate(product.name) : 0;
       const adjustedPrice = product.hasPrice
-        ? (rate === 0.002 ? Math.round(grossPrice * normalRatio) : grossPrice)
+        ? (baseRate === 0.002 ? Math.round(grossPrice * normalRatio) : grossPrice)
         : null;
-      const result = product.hasPrice ? calculateCommission(adjustedPrice, product.name) : { rate: 0, amount: 0 };
+      const result = product.hasPrice ? calculateCommission(adjustedPrice, product.name, { isCbd }) : { rate: 0, amount: 0 };
       return {
         ...product,
         grossPrice,
@@ -229,7 +235,7 @@ export async function parseAccurateOnlyFile(file) {
       };
     });
     const extraDiscComm = eligibility.eligible && discountAmount > 0 && normalGrossTotal <= discountAmount
-      ? Math.round(-discountAmount * 0.002)
+      ? Math.round(-discountAmount * normalRate)
       : 0;
     return {
       ...invoice,
@@ -282,8 +288,8 @@ export async function parseAccurateOnlyFile(file) {
     totalInvoices: processedInvoices.length,
     totalProductLines: lineCount,
     eligibleProductLines: eligibleLines.length,
-    specialProductLines: eligibleLines.filter((product) => product.rate === 0.0005).length,
-    normalProductLines: eligibleLines.filter((product) => product.rate === 0.002).length,
+    specialProductLines: eligibleLines.filter((product) => product.rate === 0.0005 || product.rate === 0.001).length,
+    normalProductLines: eligibleLines.filter((product) => product.rate === 0.002 || product.rate === 0.0025).length,
     totalCommission: eligibleInvoices.reduce((sum, invoice) => sum + invoice.commission, 0),
     totalEligibleGoods: eligibleLines.reduce((sum, product) => sum + (product.totalPrice || 0), 0),
     totalGoodsAll: processedInvoices.reduce((sum, invoice) => sum + invoice.itemTotal, 0),
@@ -408,12 +414,12 @@ export function mergeParsedReports(reports = [], salesFilter = '') {
     totalInvoices: mergedInvoices.length,
     totalProductLines: lineCount,
     eligibleProductLines: eligibleLines.length,
-    specialProductLines: eligibleLines.filter((product) => product.rate === 0.0005).length,
-    normalProductLines: eligibleLines.filter((product) => product.rate === 0.002).length,
+    specialProductLines: eligibleLines.filter((product) => product.rate === 0.0005 || product.rate === 0.001).length,
+    normalProductLines: eligibleLines.filter((product) => product.rate === 0.002 || product.rate === 0.0025).length,
     totalCommission: eligibleInvoices.reduce((sum, inv) => sum + inv.commission, 0),
     totalEligibleGoods: eligibleLines.reduce((sum, product) => sum + (product.totalPrice || 0), 0),
     totalGoodsAll: mergedInvoices.reduce((sum, inv) => sum + inv.itemTotal, 0),
     criticalIssueCount: new Set(criticalIssues).size,
     warnings,
   };
-}
+      }
