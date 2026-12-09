@@ -1,12 +1,12 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle, ArrowDownToLine, ArrowRight, BookOpen, Calculator, Check, CheckCircle2,
   ChevronLeft, ChevronRight, Clock3, FileCheck2, FileSpreadsheet, FileUp, FolderOpen,
-  History, House, LockKeyhole, Menu, Search, ShieldCheck, Sparkles, UploadCloud, Users, Wallet,
+  History, House, Layers, LockKeyhole, Menu, RotateCcw, Search, ShieldCheck, Sparkles, UploadCloud, Users, Wallet,
   X, Zap,
 } from 'lucide-react';
 import AnimeMascot from './components/AnimeMascot.jsx';
-import { parseAccurateOnlyFile } from './engines/accurateOnlyParser.js';
+import { mergeParsedReports, parseAccurateOnlyFile } from './engines/accurateOnlyParser.js';
 import { exportCommissionWorkbook } from './engines/excelExporter.js';
 
 const rupiah = (value) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(Number(value || 0));
@@ -19,6 +19,17 @@ const formatNumericInput = (val) => (Number(val) > 0 ? number(val) : '');
 const MONTH_SHORTS = ['JAN', 'FEB', 'MAR', 'APR', 'MEI', 'JUN', 'JUL', 'AGU', 'SEP', 'OKT', 'NOV', 'DES'];
 const MONTH_FULLS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 const MAX_FA = 5;
+const PRESET_STORAGE_KEY = 'santani_arfa_preset_v1';
+function loadSavedPreset() {
+  try {
+    const raw = window.localStorage.getItem(PRESET_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 const evenFaPercents = (count) => {
   const c = Math.max(1, Math.min(MAX_FA, Number(count || 1)));
   const each = Math.round((40 / c) * 100) / 100;
@@ -84,10 +95,38 @@ export default function App() {
   const [singleSalesConfirmed, setSingleSalesConfirmed] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [success, setSuccess] = useState('');
+  const multiFileInput = useRef(null);
+  const [multiFiles, setMultiFiles] = useState([]);
+  const [rawReports, setRawReports] = useState([]);
+  const [selectedSalesFilter, setSelectedSalesFilter] = useState('');
+  const [savedPreset] = useState(() => loadSavedPreset());
   const [monthlyTotals, setMonthlyTotals] = useState(() => Array(12).fill(0));
-  const [monthlyFaCounts, setMonthlyFaCounts] = useState(() => Array(12).fill(1));
-  const [monthlyFaPercents, setMonthlyFaPercents] = useState(() => Array.from({ length: 12 }, () => evenFaPercents(1)));
-  const [faNames, setFaNames] = useState(['FA 1', 'FA 2', 'FA 3', 'FA 4', 'FA 5']);
+  const [monthlyFaCounts, setMonthlyFaCounts] = useState(() => (
+    Array.isArray(savedPreset?.monthlyFaCounts) && savedPreset.monthlyFaCounts.length === 12
+      ? savedPreset.monthlyFaCounts
+      : Array(12).fill(1)
+  ));
+  const [monthlyFaPercents, setMonthlyFaPercents] = useState(() => (
+    Array.isArray(savedPreset?.monthlyFaPercents) && savedPreset.monthlyFaPercents.length === 12
+      ? savedPreset.monthlyFaPercents
+      : Array.from({ length: 12 }, () => evenFaPercents(1))
+  ));
+  const [faNames, setFaNames] = useState(() => (
+    Array.isArray(savedPreset?.faNames) && savedPreset.faNames.length === MAX_FA
+      ? savedPreset.faNames
+      : ['FA 1', 'FA 2', 'FA 3', 'FA 4', 'FA 5']
+  ));
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        PRESET_STORAGE_KEY,
+        JSON.stringify({ faNames, monthlyFaCounts, monthlyFaPercents }),
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [faNames, monthlyFaCounts, monthlyFaPercents]);
 
   const data = useMemo(() => parsedData ? { ...parsedData, salesName: salesName.trim() || parsedData.salesName || 'Nama sales belum diisi' } : null, [parsedData, salesName]);
   const detailRows = useMemo(() => data?.eligibleInvoices.flatMap((invoice) => invoice.products.map((product) => ({
@@ -124,30 +163,79 @@ export default function App() {
     setSalesName(getDefaultName(nextFile.name));
   }
 
+  function applyParsedResult(result, fileCount = 1, overrideSalesName = '') {
+    setParsedData(result);
+    if (overrideSalesName) {
+      setSalesName(overrideSalesName);
+    } else if (!salesName.trim() && result.salesName) {
+      setSalesName(result.salesName);
+    }
+    const nextMonthly = Array(12).fill(0);
+    for (const inv of result.eligibleInvoices) {
+      if (inv.invoiceDate instanceof Date && !Number.isNaN(inv.invoiceDate.getTime())) {
+        nextMonthly[inv.invoiceDate.getMonth()] += Number(inv.commission || 0);
+      }
+    }
+    if (nextMonthly.reduce((a, b) => a + b, 0) === 0 && result.totalCommission > 0) {
+      const idx = MONTH_FULLS.findIndex((m) => m.toUpperCase() === String(result.period?.month || '').toUpperCase());
+      nextMonthly[idx >= 0 ? idx : 0] = result.totalCommission;
+    }
+    setMonthlyTotals(nextMonthly);
+    setActiveTab('detail'); setPage(1); setSearch('');
+    const prefix = fileCount > 1 ? `Gabungan ${fileCount} file: ` : '';
+    setSuccess(`${prefix}Berhasil membaca ${number(result.totalInvoices)} invoice dan ${number(result.totalProductLines)} baris barang. Periksa catatan validasi sebelum download.`);
+  }
+
   async function processFile() {
     if (!file) { setError('Pilih file export Accurate terlebih dahulu.'); return; }
     if (!singleSalesConfirmed) { setError('Konfirmasi bahwa file Accurate sudah difilter khusus untuk satu sales.'); return; }
     setBusy(true); setError(''); setSuccess(''); setParsedData(null); setAcknowledgeReview(false);
     try {
       const result = await parseAccurateOnlyFile(file);
-      setParsedData(result);
-      if (!salesName.trim() && result.salesName) setSalesName(result.salesName);
-      const nextMonthly = Array(12).fill(0);
-      for (const inv of result.eligibleInvoices) {
-        if (inv.invoiceDate instanceof Date && !Number.isNaN(inv.invoiceDate.getTime())) {
-          nextMonthly[inv.invoiceDate.getMonth()] += Number(inv.commission || 0);
-        }
-      }
-      if (nextMonthly.reduce((a, b) => a + b, 0) === 0 && result.totalCommission > 0) {
-        const idx = MONTH_FULLS.findIndex((m) => m.toUpperCase() === String(result.period?.month || '').toUpperCase());
-        nextMonthly[idx >= 0 ? idx : 0] = result.totalCommission;
-      }
-      setMonthlyTotals(nextMonthly);
-      setActiveTab('detail'); setPage(1); setSearch('');
-      setSuccess(`Berhasil membaca ${number(result.totalInvoices)} invoice dan ${number(result.totalProductLines)} baris barang. Periksa catatan validasi sebelum download.`);
+      setRawReports([result]);
+      setSelectedSalesFilter('');
+      applyParsedResult(result, 1);
     } catch (exception) {
       setError(exception.message || 'File tidak dapat dibaca. Periksa format export Accurate.');
     } finally { setBusy(false); }
+  }
+
+  async function processMultiFiles() {
+    if (!multiFiles.length) { setError('Pilih minimal satu file Accurate di menu Multi-File.'); return; }
+    setBusy(true); setError(''); setSuccess(''); setParsedData(null); setAcknowledgeReview(false);
+    try {
+      const reports = [];
+      for (const f of multiFiles) {
+        reports.push(await parseAccurateOnlyFile(f));
+      }
+      setRawReports(reports);
+      setSelectedSalesFilter('');
+      const merged = mergeParsedReports(reports, '');
+      applyParsedResult(merged, reports.length);
+    } catch (exception) {
+      setError(exception.message || 'Sebagian file tidak dapat dibaca. Periksa format export Accurate.');
+    } finally { setBusy(false); }
+  }
+
+  function applySalesFilter(nextSales) {
+    setSelectedSalesFilter(nextSales);
+    if (!rawReports.length) return;
+    const merged = mergeParsedReports(rawReports, nextSales);
+    if (merged) {
+      applyParsedResult(merged, rawReports.length, nextSales);
+    }
+  }
+
+  function resetFaPreset() {
+    setFaNames(['FA 1', 'FA 2', 'FA 3', 'FA 4', 'FA 5']);
+    setMonthlyFaCounts(Array(12).fill(1));
+    setMonthlyFaPercents(Array.from({ length: 12 }, () => evenFaPercents(1)));
+    try {
+      window.localStorage.removeItem(PRESET_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    setSuccess('Preset FA dikembalikan ke default (1 FA · 40%).');
   }
 
   async function downloadWorkbook() {
@@ -171,9 +259,10 @@ export default function App() {
   }
 
   function resetAll() {
-    setFile(null); setParsedData(null); setSalesName(''); setError(''); setSuccess(''); setSearch(''); setAcknowledgeReview(false); setSingleSalesConfirmed(false); setPage(1);
-    setMonthlyTotals(Array(12).fill(0)); setMonthlyFaCounts(Array(12).fill(1)); setMonthlyFaPercents(Array.from({ length: 12 }, () => evenFaPercents(1)));
+    setFile(null); setMultiFiles([]); setRawReports([]); setSelectedSalesFilter(''); setParsedData(null); setSalesName(''); setError(''); setSuccess(''); setSearch(''); setAcknowledgeReview(false); setSingleSalesConfirmed(false); setPage(1);
+    setMonthlyTotals(Array(12).fill(0));
     if (fileInput.current) fileInput.current.value = '';
+    if (multiFileInput.current) multiFileInput.current.value = '';
   }
 
   function handleDrop(event) {
@@ -231,6 +320,10 @@ export default function App() {
       }),
     })),
   ];
+  const detectedSalesOptions = [...new Set([
+    ...(parsedData?.detectedSalesNames || []),
+    ...rawReports.flatMap((r) => r.detectedSalesNames || []),
+  ].filter(Boolean))];
   const summaryMonthTotals = activeMonthIdxs.map((_, idx) => summaryRows.reduce((s, r) => s + r.vals[idx], 0));
   const summaryGrandTotal = summaryMonthTotals.reduce((a, b) => a + b, 0);
 
@@ -248,6 +341,7 @@ export default function App() {
           <a href="#upload" onClick={() => setMobileMenu(false)}><span><Calculator size={19}/></span>Hitung Komisi</a>
           <a href="#hasil" onClick={() => setMobileMenu(false)}><span><History size={19}/></span>Hasil Perhitungan</a>
           <a href="#pembagian" onClick={() => setMobileMenu(false)}><span><Users size={19}/></span>Pembagian AR-FA</a>
+          <a href="#multi-tools" onClick={() => setMobileMenu(false)}><span><Layers size={19}/></span>Multi-File &amp; Preset</a>
           <a href="#aturan" onClick={() => setMobileMenu(false)}><span><BookOpen size={19}/></span>Aturan Komisi</a>
         </nav>
         <div className="sidebar-bottom">
@@ -527,6 +621,102 @@ export default function App() {
               <div>
                 <span>Disetujui oleh,</span>
                 <b>BP. EDY</b>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="detail-panel multi-tools-panel" id="multi-tools">
+          <div className="detail-toolbar">
+            <div>
+              <span className="eyebrow">ALAT TAMBAHAN · MULTI-FILE &amp; PRESET</span>
+              <h2>Multi-File Gabungan, Filter Sales &amp; Preset FA</h2>
+              <p>Gabungkan beberapa file Accurate sekaligus, pisahkan bila ada lebih dari satu sales, dan simpan susunan FA otomatis di browser.</p>
+            </div>
+          </div>
+
+          <div className="multi-tools-grid">
+            <div className="tool-card">
+              <div className="tool-card-head">
+                <b>1. Gabung Banyak File Accurate (Multi-Bulan / Multi-File)</b>
+                <small>Pilih 2 atau lebih file CSV/XLSX/XLS untuk digabungkan ke dalam satu perhitungan &amp; Excel 5 sheet.</small>
+              </div>
+              <div className="multi-actions">
+                <button
+                  className="button button-green"
+                  type="button"
+                  onClick={() => multiFileInput.current?.click()}
+                  disabled={busy}
+                >
+                  <FolderOpen size={16} /> Pilih Beberapa File
+                </button>
+                <input
+                  ref={multiFileInput}
+                  type="file"
+                  accept=".csv,.xlsx,.xls"
+                  multiple
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const picked = Array.from(e.target.files || []).filter((f) => /\.(csv|xlsx|xls)$/i.test(f.name) && f.size <= 50 * 1024 * 1024);
+                    if (picked.length) setMultiFiles((prev) => [...prev, ...picked]);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  className="button button-primary"
+                  type="button"
+                  onClick={processMultiFiles}
+                  disabled={multiFiles.length === 0 || busy}
+                >
+                  <Layers size={16} /> Gabung &amp; Hitung ({multiFiles.length})
+                </button>
+              </div>
+              {multiFiles.length > 0 && (
+                <ul className="multi-file-list">
+                  {multiFiles.map((f, idx) => (
+                    <li key={`${f.name}-${idx}`}>
+                      <span>{f.name} ({(f.size / 1024).toFixed(0)} KB)</span>
+                      <button
+                        type="button"
+                        aria-label={`Hapus ${f.name}`}
+                        onClick={() => setMultiFiles((prev) => prev.filter((_, i) => i !== idx))}
+                      >
+                        <X size={14} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="tool-card">
+              <div className="tool-card-head">
+                <b>2. Deteksi Multi-Sales &amp; Preset FA Otomatis</b>
+                <small>Filter otomatis bila file berisi lebih dari satu nama sales, dan simpan nama serta porsi FA di browser.</small>
+              </div>
+              <div className="sales-filter-box">
+                <label htmlFor="sales-filter-select">Filter Nama Sales Terdeteksi</label>
+                <select
+                  id="sales-filter-select"
+                  className="fa-count-select"
+                  value={selectedSalesFilter}
+                  disabled={detectedSalesOptions.length === 0 || busy}
+                  onChange={(e) => applySalesFilter(e.target.value)}
+                >
+                  <option value="">Semua Sales ({detectedSalesOptions.length || 0} terdeteksi)</option>
+                  {detectedSalesOptions.map((name) => (
+                    <option key={name} value={name}>{name}</option>
+                  ))}
+                </select>
+                {detectedSalesOptions.length > 1 && !selectedSalesFilter && (
+                  <span className="warn-text">Terdeteksi {detectedSalesOptions.length} sales ({detectedSalesOptions.join(', ')}). Pilih salah satu jika ingin memisahkan komisi.</span>
+                )}
+              </div>
+              <div className="preset-bar">
+                <span className="fa-pct-badge ok">Preset FA tersimpan otomatis</span>
+                <button className="button-reset-preset" type="button" onClick={resetFaPreset}>
+                  <RotateCcw size={13} /> Reset Default FA
+                </button>
               </div>
             </div>
           </div>
