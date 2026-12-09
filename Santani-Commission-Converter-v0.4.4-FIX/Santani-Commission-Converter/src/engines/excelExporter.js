@@ -97,18 +97,27 @@ export async function exportCommissionWorkbook(data) {
 
     for (const invoice of group.invoices) {
       const statusLabel = invoice.eligibility.eligible ? '' : `[${invoice.eligibility.reason}]`;
+      const isUnpaid = Number(invoice.payment || 0) <= 0 || (!invoice.paymentDate && invoice.eligibility?.status === 'unpaid');
+      const paymentDateCell = invoice.paymentDate
+        ? toExcelDate(invoice.paymentDate)
+        : (isUnpaid ? 'Belum ada pembayaran' : null);
       const invRow = detail.addRow([
         invoice.invoiceNo,
         toExcelDate(invoice.invoiceDate),
         toExcelDate(invoice.dueDate),
         invoice.invoiceValue,
         invoice.payment,
-        toExcelDate(invoice.paymentDate),
+        paymentDateCell,
         statusLabel,
       ]);
       invRow.font = { bold: true };
       [4, 5].forEach((c) => { invRow.getCell(c).numFmt = moneyFormat; });
-      [2, 3, 6].forEach((c) => { invRow.getCell(c).numFmt = dateFormat; });
+      [2, 3].forEach((c) => { invRow.getCell(c).numFmt = dateFormat; });
+      if (invoice.paymentDate) {
+        invRow.getCell(6).numFmt = dateFormat;
+      } else if (isUnpaid) {
+        invRow.getCell(6).font = { bold: true, italic: true, color: { argb: 'FF6B7C73' } };
+      }
       invRow.height = 20;
       invoiceRows.push(invRow.number);
       groupInvoiceSum += Number(invoice.invoiceValue || 0);
@@ -537,4 +546,4 @@ export async function exportCommissionWorkbook(data) {
   setPage(summarySheet, data.salesName);
 
   return wb.xlsx.writeBuffer();
-                   }
+                                                           }
