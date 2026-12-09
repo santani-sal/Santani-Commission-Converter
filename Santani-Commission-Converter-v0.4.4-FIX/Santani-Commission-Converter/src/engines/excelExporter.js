@@ -297,6 +297,10 @@ export async function exportCommissionWorkbook(data) {
   validation.pageSetup.printArea = `A1:F${validation.rowCount}`;
   setPage(validation);
 
+  if (data.includeArFaSheets === false) {
+    return wb.xlsx.writeBuffer();
+  }
+
   const split = wb.addWorksheet('Sheet4 - Pembagian AR-FA');
   const salesUpper = String(data.salesName || 'AR').toUpperCase();
   const yearLabel = data.period?.year || new Date().getFullYear();
@@ -533,4 +537,4 @@ export async function exportCommissionWorkbook(data) {
   setPage(summarySheet, data.salesName);
 
   return wb.xlsx.writeBuffer();
-         }
+                   }
