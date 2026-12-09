@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { calculateCommission, evaluateInvoice, getPaidDiscountRatio } from './commissionRules.js';
+import { calculateCommission, evaluateInvoice, getCommissionRate } from './commissionRules.js';
 
 const cleanText = (value) => String(value ?? '').replace(/\u00a0/g, ' ').trim();
 const isBlank = (value) => value === null || value === undefined || (typeof value === 'string' && value.trim() === '');
@@ -200,10 +200,20 @@ export async function parseAccurateOnlyFile(file) {
         ? { ...paymentEligibility, status: 'review', eligible: false, reason: 'Rincian barang atau harga per barang belum lengkap' }
         : paymentEligibility;
     const itemTotal = invoice.products.reduce((sum, product) => sum + (product.totalPrice || 0), 0);
-    const discountRatio = getPaidDiscountRatio(invoice.invoiceValue, itemTotal);
+    const netInvoice = Number(invoice.invoiceValue || 0);
+    const discountAmount = itemTotal > netInvoice && netInvoice > 0 ? itemTotal - netInvoice : 0;
+    const normalGrossTotal = invoice.products
+      .filter((p) => p.hasPrice && getCommissionRate(p.name) === 0.002)
+      .reduce((sum, p) => sum + (p.totalPrice || 0), 0);
+    const normalRatio = discountAmount > 0 && normalGrossTotal > discountAmount
+      ? (normalGrossTotal - discountAmount) / normalGrossTotal
+      : 1;
     const products = invoice.products.map((product) => {
       const grossPrice = product.totalPrice;
-      const adjustedPrice = product.hasPrice ? Math.round(grossPrice * discountRatio) : null;
+      const rate = product.hasPrice ? getCommissionRate(product.name) : 0;
+      const adjustedPrice = product.hasPrice
+        ? (rate === 0.002 ? Math.round(grossPrice * normalRatio) : grossPrice)
+        : null;
       const result = product.hasPrice ? calculateCommission(adjustedPrice, product.name) : { rate: 0, amount: 0 };
       return {
         ...product,
@@ -213,12 +223,15 @@ export async function parseAccurateOnlyFile(file) {
         commission: eligibility.eligible ? result.amount : 0,
       };
     });
+    const extraDiscComm = eligibility.eligible && discountAmount > 0 && normalGrossTotal <= discountAmount
+      ? Math.round(-discountAmount * 0.002)
+      : 0;
     return {
       ...invoice,
       eligibility,
       products,
       itemTotal,
-      commission: products.reduce((sum, product) => sum + product.commission, 0),
+      commission: Math.max(0, products.reduce((sum, product) => sum + product.commission, 0) + extraDiscComm),
       needsPriceReview,
     };
   });
@@ -267,4 +280,4 @@ export async function parseAccurateOnlyFile(file) {
     criticalIssueCount: new Set(criticalIssues).size,
     warnings,
   };
-    }
+}
