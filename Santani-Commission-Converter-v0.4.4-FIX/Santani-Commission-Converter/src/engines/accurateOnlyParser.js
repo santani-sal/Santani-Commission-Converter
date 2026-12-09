@@ -163,11 +163,16 @@ function parseAccurateRows(rows) {
       if (!productName || /^(?:keterangan barang|nama barang)$/i.test(productName)) continue;
       const possibleMoney = values.slice(2).map(parseMoney).filter((value) => value !== null);
       const totalPrice = possibleMoney.length ? possibleMoney[0] : null;
-      const textAfterName = values.slice(2).filter((v) => parseMoney(v) === null).map(cleanText).filter(Boolean);
+      const textAfterName = values.slice(2)
+        .filter((v) => parseMoney(v) === null)
+        .map(cleanText)
+        .filter((t) => Boolean(t) && !/^x$/i.test(t));
+      const salesPerson = textAfterName.length >= 2 ? textAfterName[0] : '';
       const category = textAfterName.length ? textAfterName[textAfterName.length - 1] : '';
       currentInvoice.products.push({
         name: productName,
         category,
+        salesPerson,
         totalPrice,
         hasPrice: totalPrice !== null,
       });
@@ -252,6 +257,10 @@ export async function parseAccurateOnlyFile(file) {
     ...duplicateInvoiceNumbers,
   ];
 
+  const detectedSalesNames = [...new Set(
+    processedInvoices.flatMap((inv) => inv.products.map((p) => cleanText(p.salesPerson))).filter(Boolean)
+  )];
+  if (detectedSalesNames.length > 1) warnings.push(`Terdeteksi ${detectedSalesNames.length} nama sales (${detectedSalesNames.join(', ')}). Gunakan filter sales di menu Multi-File & Preset bila perlu memisahkan.`);
   if (missingPaymentDateCount) warnings.push(`${missingPaymentDateCount} invoice tampak lunas tetapi tanggal pelunasan kosong. Invoice non-Azalea tersebut ditahan untuk pemeriksaan batas 70 hari.`);
   if (reviewInvoices.length) warnings.push(`${reviewInvoices.length} invoice berstatus Perlu Review. Buka tab Status per Invoice dan Sheet3 untuk melihat alasan pada setiap nomor faktur.`);
   if (missingPriceInvoices.length) warnings.push(`${missingPriceInvoices.length} invoice eligible belum memiliki harga lengkap per barang.`);
@@ -259,7 +268,8 @@ export async function parseAccurateOnlyFile(file) {
 
   return {
     sourceFileName: file.name,
-    salesName: parsedSalesName,
+    salesName: parsedSalesName || (detectedSalesNames.length === 1 ? detectedSalesNames[0] : ''),
+    detectedSalesNames,
     period,
     invoices: processedInvoices,
     eligibleInvoices,
@@ -277,6 +287,132 @@ export async function parseAccurateOnlyFile(file) {
     totalCommission: eligibleInvoices.reduce((sum, invoice) => sum + invoice.commission, 0),
     totalEligibleGoods: eligibleLines.reduce((sum, product) => sum + (product.totalPrice || 0), 0),
     totalGoodsAll: processedInvoices.reduce((sum, invoice) => sum + invoice.itemTotal, 0),
+    criticalIssueCount: new Set(criticalIssues).size,
+    warnings,
+  };
+}
+
+export function mergeParsedReports(reports = [], salesFilter = '') {
+  const validReports = (reports || []).filter(Boolean);
+  if (!validReports.length) return null;
+
+  const filterNorm = cleanText(salesFilter).toLowerCase();
+  const allDetectedSales = [...new Set(
+    validReports.flatMap((r) => [
+      ...(r.detectedSalesNames || []),
+      ...(r.invoices || []).flatMap((inv) => (inv.products || []).map((p) => cleanText(p.salesPerson))),
+    ]).filter(Boolean)
+  )];
+
+  const mergedInvoices = [];
+  for (const rep of validReports) {
+    for (const inv of rep.invoices || []) {
+      if (!filterNorm) {
+        mergedInvoices.push(inv);
+        continue;
+      }
+      const matchedProducts = (inv.products || []).filter(
+        (p) => cleanText(p.salesPerson).toLowerCase() === filterNorm
+      );
+      if (!matchedProducts.length) continue;
+      if (matchedProducts.length === inv.products.length) {
+        mergedInvoices.push(inv);
+      } else {
+        const subItemTotal = matchedProducts.reduce((s, p) => s + Number(p.grossPrice ?? p.totalPrice ?? 0), 0);
+        const subComm = inv.eligibility?.eligible
+          ? matchedProducts.reduce((s, p) => s + Number(p.commission || 0), 0)
+          : 0;
+        mergedInvoices.push({
+          ...inv,
+          products: matchedProducts,
+          itemTotal: subItemTotal,
+          commission: subComm,
+        });
+      }
+    }
+  }
+
+  const eligibleInvoices = mergedInvoices.filter((inv) => inv.eligibility?.eligible);
+  const excludedInvoices = mergedInvoices.filter((inv) => !inv.eligibility?.eligible);
+  const reviewInvoices = mergedInvoices.filter((inv) => inv.eligibility?.status === 'review' || inv.needsPriceReview);
+  const missingPaymentDateCount = mergedInvoices.filter(
+    (inv) => inv.payment >= inv.invoiceValue && inv.invoiceValue > 0 && !inv.paymentDate && !/AZALEA/i.test(inv.customerName)
+  ).length;
+  const missingPriceInvoices = mergedInvoices.filter((inv) => inv.needsPriceReview).map((inv) => inv.invoiceNo);
+  const grossNetMismatches = mergedInvoices
+    .filter((inv) => inv.products.length && Math.abs(inv.itemTotal - inv.invoiceValue) > 1)
+    .map((inv) => ({
+      invoiceNo: inv.invoiceNo,
+      invoiceValue: inv.invoiceValue,
+      itemTotal: inv.itemTotal,
+      difference: inv.itemTotal - inv.invoiceValue,
+    }));
+  const duplicateInvoiceNumbers = validReports.flatMap((r) => r.duplicateInvoiceNumbers || []);
+  const lineCount = mergedInvoices.reduce((sum, inv) => sum + inv.products.length, 0);
+  const eligibleLines = eligibleInvoices.flatMap((inv) => inv.products);
+  const criticalIssues = [
+    ...reviewInvoices.map((inv) => inv.invoiceNo),
+    ...missingPriceInvoices,
+    ...duplicateInvoiceNumbers,
+  ];
+
+  const warnings = [];
+  if (validReports.length > 1) {
+    warnings.push(`Gabungan dari ${validReports.length} file Accurate (${mergedInvoices.length} invoice).`);
+  }
+  if (allDetectedSales.length > 1 && !filterNorm) {
+    warnings.push(`Terdeteksi ${allDetectedSales.length} nama sales (${allDetectedSales.join(', ')}). Gunakan filter sales di menu Multi-File & Preset bila perlu memisahkan.`);
+  }
+  if (duplicateInvoiceNumbers.length) {
+    warnings.push(`${duplicateInvoiceNumbers.length} nomor invoice muncul lebih dari sekali. Periksa apakah export berisi duplikasi.`);
+  }
+  if (missingPaymentDateCount) {
+    warnings.push(`${missingPaymentDateCount} invoice tampak lunas tetapi tanggal pelunasan kosong. Invoice non-Azalea tersebut ditahan untuk pemeriksaan batas 70 hari.`);
+  }
+  if (reviewInvoices.length) {
+    warnings.push(`${reviewInvoices.length} invoice berstatus Perlu Review. Buka tab Status per Invoice dan Sheet3 untuk melihat alasan pada setiap nomor faktur.`);
+  }
+  if (missingPriceInvoices.length) {
+    warnings.push(`${missingPriceInvoices.length} invoice eligible belum memiliki harga lengkap per barang.`);
+  }
+  if (grossNetMismatches.length) {
+    warnings.push(`${grossNetMismatches.length} invoice memiliki jumlah Total Harga barang berbeda dari Nilai Faktur (diskon/potongan). Komisi per barang telah disesuaikan secara proporsional dengan nilai yang dibayarkan.`);
+  }
+
+  const period = validReports.length === 1
+    ? validReports[0].period
+    : {
+        month: 'Multi-Periode',
+        year: validReports.find((r) => r.period?.year)?.period?.year || new Date().getFullYear(),
+        label: [...new Set(validReports.map((r) => r.period?.label).filter(Boolean))].join(' + ') || `${validReports.length} File`,
+      };
+
+  const singleReportSales = [...new Set(validReports.map((r) => cleanText(r.salesName)).filter(Boolean))];
+  const resolvedSalesName = filterNorm
+    ? cleanText(salesFilter)
+    : (singleReportSales.length === 1 ? singleReportSales[0] : (allDetectedSales.length === 1 ? allDetectedSales[0] : ''));
+
+  return {
+    sourceFileName: validReports.map((r) => r.sourceFileName).join(' + '),
+    salesName: resolvedSalesName,
+    detectedSalesNames: allDetectedSales,
+    period,
+    invoices: mergedInvoices,
+    eligibleInvoices,
+    excludedInvoices,
+    reviewInvoices,
+    duplicateInvoiceNumbers,
+    grossNetMismatches,
+    missingPriceInvoices,
+    missingPaymentDateCount,
+    totalInvoices: mergedInvoices.length,
+    totalProductLines: lineCount,
+    eligibleProductLines: eligibleLines.length,
+    specialProductLines: eligibleLines.filter((product) => product.rate === 0.0005).length,
+    normalProductLines: eligibleLines.filter((product) => product.rate === 0.002).length,
+    totalCommission: eligibleInvoices.reduce((sum, inv) => sum + inv.commission, 0),
+    totalEligibleGoods: eligibleLines.reduce((sum, product) => sum + (product.totalPrice || 0), 0),
+    totalGoodsAll: mergedInvoices.reduce((sum, inv) => sum + inv.itemTotal, 0),
     criticalIssueCount: new Set(criticalIssues).size,
     warnings,
   };
