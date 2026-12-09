@@ -7,12 +7,15 @@ const SPECIAL_PRODUCT_PATTERNS = [
   /\bTSP\b/i,
 ];
 
-export function getCommissionRate(productName = '') {
-  return SPECIAL_PRODUCT_PATTERNS.some((pattern) => pattern.test(String(productName))) ? 0.0005 : 0.002;
+export const CBD_BONUS_RATE = 0.0005;
+
+export function getCommissionRate(productName = '', { isCbd = false } = {}) {
+  const base = SPECIAL_PRODUCT_PATTERNS.some((pattern) => pattern.test(String(productName))) ? 0.0005 : 0.002;
+  return Number((base + (isCbd ? CBD_BONUS_RATE : 0)).toFixed(4));
 }
 
-export function calculateCommission(totalPrice, productName) {
-  const rate = getCommissionRate(productName);
+export function calculateCommission(totalPrice, productName, options = {}) {
+  const rate = getCommissionRate(productName, options);
   return { rate, amount: Math.round(Number(totalPrice || 0) * rate) };
 }
 
@@ -30,28 +33,40 @@ export function evaluateInvoice(invoice) {
   const isAzalea = /AZALEA/i.test(customer);
 
   if (!invoiceValue || invoiceValue < 0) {
-    return { status: 'review', eligible: false, reason: 'Nilai faktur tidak terbaca', daysToPay: null };
+    return { status: 'review', eligible: false, isCbd: false, reason: 'Nilai faktur tidak terbaca', daysToPay: null };
   }
   if (payment < invoiceValue) {
-    return { status: 'unpaid', eligible: false, reason: 'Pembayaran belum lunas 100%', daysToPay: null };
+    return { status: 'unpaid', eligible: false, isCbd: false, reason: 'Pembayaran belum lunas 100%', daysToPay: null };
   }
   if (isAzalea) {
-    if (!invoice.invoiceDate) return { status: 'review', eligible: false, reason: 'Tanggal invoice Azalea tidak tersedia', daysToPay: null };
+    if (!invoice.invoiceDate) return { status: 'review', eligible: false, isCbd: false, reason: 'Tanggal invoice Azalea tidak tersedia', daysToPay: null };
     const daysToPay = invoice.paymentDate ? calendarDays(invoice.invoiceDate, invoice.paymentDate) : null;
-    if (daysToPay !== null && daysToPay < 0) return { status: 'review', eligible: false, reason: 'Tanggal pelunasan lebih awal dari invoice', daysToPay };
-    return { status: 'azalea', eligible: true, reason: 'Pengecualian pelanggan Azalea', daysToPay };
+    const isCbd = daysToPay !== null && daysToPay <= 0;
+    return {
+      status: 'azalea',
+      eligible: true,
+      isCbd,
+      reason: isCbd ? 'Pengecualian pelanggan Azalea (CBD)' : 'Pengecualian pelanggan Azalea',
+      daysToPay,
+    };
   }
   if (!invoice.invoiceDate || !invoice.paymentDate) {
-    return { status: 'review', eligible: false, reason: 'Tanggal invoice atau pelunasan tidak tersedia', daysToPay: null };
+    return { status: 'review', eligible: false, isCbd: false, reason: 'Tanggal invoice atau pelunasan tidak tersedia', daysToPay: null };
   }
   const daysToPay = calendarDays(invoice.invoiceDate, invoice.paymentDate);
-  if (daysToPay < 0) {
-    return { status: 'review', eligible: false, reason: 'Tanggal pelunasan lebih awal dari invoice', daysToPay };
+  if (daysToPay <= 0) {
+    return {
+      status: 'eligible',
+      eligible: true,
+      isCbd: true,
+      reason: daysToPay < 0 ? 'CBD (pembayaran lebih awal)' : 'CBD (lunas di hari faktur)',
+      daysToPay,
+    };
   }
   if (daysToPay <= 70) {
-    return { status: 'eligible', eligible: true, reason: 'Lunas maksimal 70 hari', daysToPay };
+    return { status: 'eligible', eligible: true, isCbd: false, reason: 'Lunas maksimal 70 hari', daysToPay };
   }
-  return { status: 'late', eligible: false, reason: `Lunas setelah ${daysToPay} hari`, daysToPay };
+  return { status: 'late', eligible: false, isCbd: false, reason: `Lunas setelah ${daysToPay} hari`, daysToPay };
 }
 
 function calendarDays(start, end) {
