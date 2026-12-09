@@ -110,7 +110,8 @@ export async function exportCommissionWorkbook(data) {
       let netCommission = 0;
       const firstItemRow = detail.rowCount + 1;
 
-      for (const product of invoice.products) {
+      for (let pIdx = 0; pIdx < invoice.products.length; pIdx += 1) {
+        const product = invoice.products[pIdx];
         const grossPrice = Number(product.grossPrice ?? product.totalPrice ?? 0);
         const rate = invoice.eligibility.eligible ? product.rate : 0;
         const itemGrossCommission = Math.round(grossPrice * rate);
@@ -126,11 +127,26 @@ export async function exportCommissionWorkbook(data) {
           rate,
           { formula: `ROUND(H${detail.rowCount + 1}*J${detail.rowCount + 1},0)`, result: itemGrossCommission },
         ]);
+        itemRow.getCell(7).alignment = { vertical: 'middle', wrapText: true };
         itemRow.getCell(8).numFmt = moneyFormat;
-        itemRow.getCell(9).alignment = { horizontal: 'center' };
+        itemRow.getCell(9).alignment = { horizontal: 'center', vertical: 'middle' };
         itemRow.getCell(10).numFmt = '0.00%';
         itemRow.getCell(11).numFmt = moneyFormat;
-        itemRow.height = 19;
+        itemRow.height = 20;
+
+        const rowBg = !invoice.eligibility.eligible
+          ? 'FFF2F4F3'
+          : rate === 0.0005
+            ? 'FFFFF7CC'
+            : (pIdx % 2 === 1 ? 'FFF4FAF6' : 'FFFFFFFF');
+        for (let c = 7; c <= 11; c += 1) {
+          const cell = itemRow.getCell(c);
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } };
+          cell.border = { bottom: { style: 'hair', color: { argb: `FF${borderColor}` } } };
+          if (!invoice.eligibility.eligible) {
+            cell.font = { color: { argb: 'FF7A857E' } };
+          }
+        }
         commissionRefs.push(`K${itemRow.number}`);
       }
 
@@ -223,7 +239,7 @@ export async function exportCommissionWorkbook(data) {
   const sigNames = detail.addRow(['', 'DANDY', '', '', 'BP. EDY']);
   sigNames.font = { bold: true };
 
-  detail.columns = [28, 14, 14, 17, 17, 15, 44, 18, 5, 15, 20].map((width) => ({ width }));
+  detail.columns = [28, 14, 14, 17, 17, 15, 54, 18, 5, 15, 20].map((width) => ({ width }));
   detail.pageSetup.printArea = `A1:K${detail.rowCount}`;
   setPage(detail, data.salesName);
 
