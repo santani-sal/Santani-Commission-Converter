@@ -199,21 +199,39 @@ export default function App() {
   let donutCursor = 0;
   const donutGradient = data ? `conic-gradient(${donutParts.map((value, index) => { const start = donutCursor; donutCursor += statusTotal ? value / statusTotal * 100 : 0; return `${donutColors[index]} ${start}% ${donutCursor}%`; }).join(', ')})` : 'conic-gradient(#e8efea 0 100%)';
 
+  const nonZeroMonthIdxs = monthlyTotals
+    .map((t, m) => (Number(t) > 0 ? m : -1))
+    .filter((m) => m >= 0);
+  const activeMonthIdxs = nonZeroMonthIdxs.length > 0
+    ? nonZeroMonthIdxs
+    : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+  const maxActiveFa = Math.max(
+    1,
+    ...activeMonthIdxs.map((m) => Math.max(1, Math.min(MAX_FA, Number(monthlyFaCounts[m] || 1)))),
+  );
+  const yearLabel = data?.period?.year || new Date().getFullYear();
+  const periodSummaryLabel = nonZeroMonthIdxs.length === 1
+    ? `${MONTH_SHORTS[activeMonthIdxs[0]]} ${yearLabel}`
+    : nonZeroMonthIdxs.length > 1
+      ? `${MONTH_SHORTS[activeMonthIdxs[0]]} s/d ${MONTH_SHORTS[activeMonthIdxs[activeMonthIdxs.length - 1]]} ${yearLabel}`
+      : `Jan s/d Des ${yearLabel}`;
+
   const summaryRows = [
     {
       label: `${(salesName.trim() || parsedData?.salesName || 'AR').toUpperCase()} (AR)`,
-      vals: monthlyTotals.map((t) => Math.round(t * 0.6)),
+      vals: activeMonthIdxs.map((m) => Math.round((monthlyTotals[m] || 0) * 0.6)),
     },
-    ...[0, 1, 2, 3, 4].map((faIdx) => ({
+    ...Array.from({ length: maxActiveFa }, (_, faIdx) => ({
       label: `${(faNames[faIdx] || `FA ${faIdx + 1}`).toUpperCase()} (FA)`,
-      vals: monthlyTotals.map((t, m) => {
+      vals: activeMonthIdxs.map((m) => {
+        const t = monthlyTotals[m] || 0;
         const c = Math.max(1, Math.min(MAX_FA, Number(monthlyFaCounts[m] || 1)));
         const pct = (monthlyFaPercents[m]?.[faIdx] ?? evenFaPercents(c)[faIdx]) || 0;
         return faIdx < c ? Math.round((t * pct) / 100) : 0;
       }),
     })),
   ];
-  const summaryMonthTotals = monthlyTotals.map((_, m) => summaryRows.reduce((s, r) => s + r.vals[m], 0));
+  const summaryMonthTotals = activeMonthIdxs.map((_, idx) => summaryRows.reduce((s, r) => s + r.vals[idx], 0));
   const summaryGrandTotal = summaryMonthTotals.reduce((a, b) => a + b, 0);
 
   return (
@@ -282,7 +300,7 @@ export default function App() {
           <ChevronRight className="step-arrow" size={27}/>
           <div className={`step-card ${parsedData ? 'step-done' : ''}`}><span className="step-number purple">{parsedData ? <Check size={18}/> : '2'}</span><span className="step-icon purple"><Zap size={32}/></span><div><b>Proses & hitung komisi</b><small>Baca data dan validasi</small></div></div>
           <ChevronRight className="step-arrow" size={27}/>
-          <div className={`step-card ${canDownload ? 'step-done' : ''}`}><span className="step-number">{canDownload ? <Check size={18}/> : '3'}</span><span className="step-icon green"><FileSpreadsheet size={34}/></span><div><b>Download laporan</b><small>Excel · 4 sheet</small></div></div>
+          <div className={`step-card ${canDownload ? 'step-done' : ''}`}><span className="step-number">{canDownload ? <Check size={18}/> : '3'}</span><span className="step-icon green"><FileSpreadsheet size={34}/></span><div><b>Download laporan</b><small>Excel · 5 sheet</small></div></div>
         </section>
 
         <div className="workspace-grid">
@@ -473,15 +491,15 @@ export default function App() {
 
           <div className="arfa-summary-wrap">
             <div className="subsection-heading">
-              <h3><span className="mini-leaf">✿</span> Summary Rincian Total Komisi AR & FA (Jan s/d Des)</h3>
-              <small>Total Tahun: {rupiah(summaryGrandTotal)}</small>
+              <h3><span className="mini-leaf">✿</span> Summary Rincian Total Komisi AR & FA ({periodSummaryLabel})</h3>
+              <small>Total Periode: {rupiah(summaryGrandTotal)}</small>
             </div>
             <div className="table-scroll">
               <table className="detail-table arfa-summary-table">
                 <thead>
                   <tr>
                     <th>SALES, AGRO & FA</th>
-                    {MONTH_SHORTS.map((s) => <th key={s} className="numeric">{s}</th>)}
+                    {activeMonthIdxs.map((m) => <th key={m} className="numeric">{MONTH_SHORTS[m]}</th>)}
                     <th className="numeric">TOTAL KOMISI</th>
                   </tr>
                 </thead>
@@ -515,7 +533,7 @@ export default function App() {
         </section>
 
         <section className="download-strip" id="panduan">
-          <div className="download-strip-icon"><ArrowDownToLine size={24}/></div><div className="download-strip-copy"><b>{data ? 'Laporan siap disiapkan?' : 'Satu upload, komisi langsung jadi!'}</b><span>{data ? 'Excel berisi detail komisi, rekapitulasi, validasi invoice, dan pembagian AR-FA.' : 'Upload export Accurate, periksa hasilnya, lalu unduh Excel 4 sheet.'}</span></div>
+          <div className="download-strip-icon"><ArrowDownToLine size={24}/></div><div className="download-strip-copy"><b>{data ? 'Laporan siap disiapkan?' : 'Satu upload, komisi langsung jadi!'}</b><span>{data ? 'Excel berisi detail komisi, rekapitulasi, validasi invoice, pembagian AR-FA, dan summary.' : 'Upload export Accurate, periksa hasilnya, lalu unduh Excel 5 sheet.'}</span></div>
           <div className="download-strip-actions">
             {data && data.criticalIssueCount > 0 && <label className="ack-check"><input type="checkbox" checked={acknowledgeReview} onChange={(e) => setAcknowledgeReview(e.target.checked)}/><span>Saya memahami invoice yang perlu review akan ditandai dan tidak dihitung.</span></label>}
             <button className="button button-primary download-button" onClick={downloadWorkbook} disabled={!data || !isNameReady || (data.criticalIssueCount > 0 && !acknowledgeReview) || busy}><FileSpreadsheet size={18}/> Download laporan Excel <ArrowRight size={17}/></button>
