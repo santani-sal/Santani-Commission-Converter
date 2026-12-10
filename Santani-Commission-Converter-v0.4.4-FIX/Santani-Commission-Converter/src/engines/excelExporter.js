@@ -96,11 +96,13 @@ export async function exportCommissionWorkbook(data) {
     let groupCommissionSum = 0;
 
     for (const invoice of group.invoices) {
-      const statusLabel = invoice.eligibility.eligible ? '' : `[${invoice.eligibility.reason}]`;
+      const statusLabel = invoice.eligibility.eligible
+        ? (invoice.eligibility.isCbd ? '[CBD +0,05%]' : '')
+        : `[${invoice.eligibility.reason}]`;
       const isUnpaid = Number(invoice.payment || 0) <= 0 || (!invoice.paymentDate && invoice.eligibility?.status === 'unpaid');
       const paymentDateCell = invoice.paymentDate
         ? toExcelDate(invoice.paymentDate)
-        : (isUnpaid ? 'Belum ada pembayaran' : null);
+        : (isUnpaid ? '-' : null);
       const invRow = detail.addRow([
         invoice.invoiceNo,
         toExcelDate(invoice.invoiceDate),
@@ -117,6 +119,7 @@ export async function exportCommissionWorkbook(data) {
         invRow.getCell(6).numFmt = dateFormat;
       } else if (isUnpaid) {
         invRow.getCell(6).font = { bold: true, italic: true, color: { argb: 'FF6B7C73' } };
+        invRow.getCell(6).alignment = { horizontal: 'center', vertical: 'middle' };
       }
       invRow.height = 20;
       invoiceRows.push(invRow.number);
@@ -152,7 +155,7 @@ export async function exportCommissionWorkbook(data) {
         itemRow.getCell(11).numFmt = moneyFormat;
         itemRow.height = 20;
 
-        const isSpecial = product.rate === 0.0005;
+        const isSpecial = product.rate === 0.0005 || product.rate === 0.001;
         const rowBg = !invoice.eligibility.eligible
           ? 'FFF2F4F3'
           : isSpecial
@@ -182,7 +185,7 @@ export async function exportCommissionWorkbook(data) {
         grossRow.getCell(8).font = { bold: true };
         for (let c = 7; c <= 11; c += 1) grossRow.getCell(c).border = gridBorder;
 
-        const effRate = invoice.eligibility.eligible ? 0.002 : 0;
+        const effRate = invoice.eligibility.eligible ? (invoice.eligibility.isCbd ? 0.0025 : 0.002) : 0;
         const discComm = Math.round(-discountAmount * effRate);
         const discRow = detail.addRow([
           '', '', '', '', '', '',
@@ -265,19 +268,21 @@ export async function exportCommissionWorkbook(data) {
     ['Baris barang eligible', data.eligibleProductLines, 'Barang pada invoice eligible'],
     ['Total harga barang eligible', data.totalEligibleGoods, 'Dasar perhitungan komisi'],
     ['Komisi tarif 0,05%', data.eligibleInvoices.flatMap((x) => x.products).filter((x) => x.rate === 0.0005).reduce((s, x) => s + x.commission, 0), 'SULPHOS 27, UREON, ZA Cina, KCL, TSP'],
+    ['Komisi tarif 0,10% (CBD)', data.eligibleInvoices.flatMap((x) => x.products).filter((x) => x.rate === 0.001).reduce((s, x) => s + x.commission, 0), 'Produk khusus + bonus CBD (+0,05%)'],
     ['Komisi tarif 0,20%', data.eligibleInvoices.flatMap((x) => x.products).filter((x) => x.rate === 0.002).reduce((s, x) => s + x.commission, 0), 'Produk lainnya'],
+    ['Komisi tarif 0,25% (CBD)', data.eligibleInvoices.flatMap((x) => x.products).filter((x) => x.rate === 0.0025).reduce((s, x) => s + x.commission, 0), 'Produk lainnya + bonus CBD (+0,05%)'],
     ['TOTAL KOMISI', data.totalCommission, 'Hasil komisi sebelum pengecekan akhir'],
   ]);
   summary.getColumn(1).width = 34; summary.getColumn(2).width = 24; summary.getColumn(3).width = 66; summary.getColumn(4).width = 5;
   styleHeader(summary.getRow(6));
   for (let r = 7; r <= summary.rowCount; r += 1) {
-    if (r === 16) summary.getRow(r).font = { bold: true, color: { argb: `FF${green}` } };
+    if (r === 18) summary.getRow(r).font = { bold: true, color: { argb: `FF${green}` } };
     summary.getRow(r).height = 22;
   }
-  [13, 14, 15, 16].forEach((r) => { summary.getCell(`B${r}`).numFmt = moneyFormat; });
-  summary.getCell('A16').font = { bold: true, size: 12, color: { argb: `FF${green}` } };
-  summary.getCell('B16').font = { bold: true, size: 12, color: { argb: `FF${green}` } };
-  summary.getRow(16).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEAF4EC' } };
+  [13, 14, 15, 16, 17, 18].forEach((r) => { summary.getCell(`B${r}`).numFmt = moneyFormat; });
+  summary.getCell('A18').font = { bold: true, size: 12, color: { argb: `FF${green}` } };
+  summary.getCell('B18').font = { bold: true, size: 12, color: { argb: `FF${green}` } };
+  summary.getRow(18).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEAF4EC' } };
   setPage(summary);
 
   const validation = wb.addWorksheet('Sheet3 - Validasi', { views: [{ state: 'frozen', ySplit: 4 }] });
@@ -290,7 +295,11 @@ export async function exportCommissionWorkbook(data) {
   validation.addRow(['No. Faktur', 'Nama Pelanggan', 'Nilai Faktur', 'Pembayaran', 'Status', 'Catatan']);
   styleHeader(validation.getRow(4));
   for (const invoice of data.invoices) {
-    const statusText = invoice.eligibility.eligible ? (invoice.eligibility.status === 'azalea' ? 'Eligible - Azalea' : 'Eligible') : invoice.eligibility.status === 'review' ? 'Perlu Review' : invoice.eligibility.status === 'late' ? 'Lewat 70 Hari' : 'Belum Lunas';
+    const statusText = invoice.eligibility.eligible
+      ? (invoice.eligibility.status === 'azalea'
+        ? (invoice.eligibility.isCbd ? 'Eligible - Azalea (CBD)' : 'Eligible - Azalea')
+        : (invoice.eligibility.isCbd ? 'Eligible (CBD)' : 'Eligible'))
+      : invoice.eligibility.status === 'review' ? 'Perlu Review' : invoice.eligibility.status === 'late' ? 'Lewat 70 Hari' : 'Belum Lunas';
     const notes = [invoice.eligibility.reason];
     if (invoice.needsPriceReview) notes.push('Rincian barang/harga tidak lengkap');
     if (invoice.products.length && Math.abs(invoice.itemTotal - invoice.invoiceValue) > 1) notes.push(`Total harga barang berbeda dari nilai faktur: ${invoice.itemTotal - invoice.invoiceValue}`);
@@ -546,4 +555,4 @@ export async function exportCommissionWorkbook(data) {
   setPage(summarySheet, data.salesName);
 
   return wb.xlsx.writeBuffer();
-                                                           }
+    }
