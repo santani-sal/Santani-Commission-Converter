@@ -298,10 +298,26 @@ export default function App() {
     unpaid: data.invoices.filter((x) => x.eligibility.status === 'unpaid').length,
     review: data.reviewInvoices.length,
   } : { eligible: 0, azalea: 0, late: 0, unpaid: 0, review: 0 };
-  const rateSummary = data ? [
-    { rate: '0,20%', lines: data.normalProductLines, goods: data.eligibleInvoices.flatMap((x) => x.products).filter((x) => x.rate === 0.002).reduce((s, x) => s + x.totalPrice, 0), commission: data.eligibleInvoices.flatMap((x) => x.products).filter((x) => x.rate === 0.002).reduce((s, x) => s + x.commission, 0), tone: 'normal' },
-    { rate: '0,05%', lines: data.specialProductLines, goods: data.eligibleInvoices.flatMap((x) => x.products).filter((x) => x.rate === 0.0005).reduce((s, x) => s + x.totalPrice, 0), commission: data.eligibleInvoices.flatMap((x) => x.products).filter((x) => x.rate === 0.0005).reduce((s, x) => s + x.commission, 0), tone: 'special' },
-  ] : [];
+  const rateSummary = data ? (() => {
+    const eligibleProducts = data.eligibleInvoices.flatMap((x) => x.products);
+    const makeRateRow = (rate, targetRate, tone, cbdOnly = false) => {
+      const matched = eligibleProducts.filter((x) => x.rate === targetRate);
+      return {
+        rate,
+        lines: matched.length,
+        goods: matched.reduce((s, x) => s + x.totalPrice, 0),
+        commission: matched.reduce((s, x) => s + x.commission, 0),
+        tone,
+        cbdOnly,
+      };
+    };
+    return [
+      makeRateRow('0,25% (CBD)', 0.0025, 'normal', true),
+      makeRateRow('0,20%', 0.002, 'normal', false),
+      makeRateRow('0,10% (CBD)', 0.001, 'special', true),
+      makeRateRow('0,05%', 0.0005, 'special', false),
+    ].filter((row) => !row.cbdOnly || row.lines > 0);
+  })() : [];
   const statusTotal = data?.totalInvoices || 0;
   const donutParts = [counts.eligible, counts.azalea, counts.late, counts.unpaid, counts.review];
   const donutColors = ['#24a35d', '#9c78db', '#f2ad33', '#b8c5c2', '#ed6a67'];
@@ -474,9 +490,9 @@ export default function App() {
           <div className="tabs"><button className={activeTab === 'detail' ? 'selected' : ''} onClick={() => { setActiveTab('detail'); setPage(1); }}><ListTabIcon/>Komisi per barang <span>{number(detailRows.length)}</span></button><button className={activeTab === 'invoice' ? 'selected' : ''} onClick={() => { setActiveTab('invoice'); setPage(1); }}><FileSpreadsheet size={16}/>Status per invoice <span>{number(invoiceRows.length)}</span></button></div>
           <div className="table-scroll">
             {activeTab === 'detail' ? <table className="detail-table"><thead><tr><th>No. Faktur</th><th>Tgl Invoice</th><th>Pelanggan</th><th>Nama Barang</th><th>Total Harga</th><th>Tarif</th><th>Komisi</th><th>Hari</th></tr></thead><tbody>
-              {visibleRows.pageRows.map((row, index) => <tr key={`${row.invoiceNo}-${index}`}><td className="mono">{row.invoiceNo}</td><td>{dateText(row.invoiceDate)}</td><td>{row.customerName}</td><td className="product-cell">{row.productName}</td><td className="numeric">{rupiah(row.totalPrice)}</td><td><span className={`rate-dot ${row.rate === 0.0005 ? 'special' : 'normal'}`}>{(row.rate * 100).toFixed(2).replace('.', ',')}%</span></td><td className="numeric strong-number">{rupiah(row.commission)}</td><td>{row.daysToPay ?? 'Azalea'}</td></tr>)}
+              {visibleRows.pageRows.map((row, index) => <tr key={`${row.invoiceNo}-${index}`}><td className="mono">{row.invoiceNo}</td><td>{dateText(row.invoiceDate)}</td><td>{row.customerName}</td><td className="product-cell">{row.productName}</td><td className="numeric">{rupiah(row.totalPrice)}</td><td><span className={`rate-dot ${row.rate === 0.0005 || row.rate === 0.001 ? 'special' : 'normal'}`}>{(row.rate * 100).toFixed(2).replace('.', ',')}%</span></td><td className="numeric strong-number">{rupiah(row.commission)}</td><td>{row.daysToPay === null || row.daysToPay === undefined ? 'Azalea' : (row.daysToPay <= 0 ? `${row.daysToPay} (CBD)` : row.daysToPay)}</td></tr>)}
             </tbody></table> : <table className="detail-table"><thead><tr><th>No. Faktur</th><th>Tgl Invoice</th><th>Pelanggan</th><th>Nilai Faktur</th><th>Pembayaran</th><th>Tgl Pelunasan</th><th>Hari</th><th>Status</th></tr></thead><tbody>
-              {visibleRows.pageRows.map((row) => <tr key={row.invoiceNo}><td className="mono">{row.invoiceNo}</td><td>{dateText(row.invoiceDate)}</td><td>{row.customerName}</td><td className="numeric">{rupiah(row.invoiceValue)}</td><td className="numeric">{rupiah(row.payment)}</td><td>{row.paymentDate ? dateText(row.paymentDate) : ((Number(row.payment || 0) <= 0 || row.eligibility?.status === 'unpaid') ? 'Belum ada pembayaran' : '—')}</td><td>{row.eligibility.daysToPay ?? '—'}</td><td><StatusPill status={row.eligibility.status}/></td></tr>)}
+              {visibleRows.pageRows.map((row) => <tr key={row.invoiceNo}><td className="mono">{row.invoiceNo}</td><td>{dateText(row.invoiceDate)}</td><td>{row.customerName}</td><td className="numeric">{rupiah(row.invoiceValue)}</td><td className="numeric">{rupiah(row.payment)}</td><td>{row.paymentDate ? dateText(row.paymentDate) : '-'}</td><td>{row.eligibility.daysToPay ?? '—'}</td><td><StatusPill status={row.eligibility.status}/></td></tr>)}
             </tbody></table>}
             {visibleRows.pageRows.length === 0 && <div className="empty-state">Tidak ada data yang cocok dengan pencarian.</div>}
           </div>
