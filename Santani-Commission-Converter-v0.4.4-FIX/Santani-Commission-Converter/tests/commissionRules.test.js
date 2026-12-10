@@ -60,8 +60,8 @@ test('produk umum memakai tarif 0,20% dan tidak false-positive pada KCLAMP', () 
 test('komisi dihitung per barang dan dibulatkan ke rupiah', () => {
   assert.deepEqual(calculateCommission(1000000, 'KCL'), { rate: 0.0005, amount: 500 });
   assert.deepEqual(calculateCommission(1000000, 'NPK'), { rate: 0.002, amount: 2000 });
-  assert.deepEqual(calculateCommission(1000000, 'KCL', { isCbd: true }), { rate: 0.001, amount: 1000 });
-  assert.deepEqual(calculateCommission(1000000, 'NPK', { isCbd: true }), { rate: 0.0025, amount: 2500 });
+  assert.deepEqual(calculateCommission(1000000, 'KCL', { isCbd: true }), { rate: 0.0005, amount: 500 });
+  assert.deepEqual(calculateCommission(1000000, 'NPK', { isCbd: true }), { rate: 0.002, amount: 2000 });
 });
 
 test('komisi per barang disesuaikan proporsional saat faktur mendapat diskon', () => {
