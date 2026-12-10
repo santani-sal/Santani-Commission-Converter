@@ -34,8 +34,16 @@ test('invoice lunas non-Azalea tanpa tanggal pelunasan perlu review', () => {
   assert.equal(evaluateInvoice(paidInvoice({ paymentDate: null })).status, 'review');
 });
 
-test('tanggal pelunasan sebelum tanggal invoice perlu review', () => {
-  assert.equal(evaluateInvoice(paidInvoice({ paymentDate: date(2025, 12, 31) })).status, 'review');
+test('pembayaran sebelum atau di hari faktur mendapat bonus CBD +0,05%', () => {
+  const early = evaluateInvoice(paidInvoice({ paymentDate: date(2025, 12, 31) }));
+  assert.equal(early.status, 'eligible');
+  assert.equal(early.eligible, true);
+  assert.equal(early.isCbd, true);
+
+  const sameDay = evaluateInvoice(paidInvoice({ paymentDate: date(2026, 1, 1) }));
+  assert.equal(sameDay.status, 'eligible');
+  assert.equal(sameDay.eligible, true);
+  assert.equal(sameDay.isCbd, true);
 });
 
 test('produk khusus memakai tarif 0,05%', () => {
@@ -52,6 +60,8 @@ test('produk umum memakai tarif 0,20% dan tidak false-positive pada KCLAMP', () 
 test('komisi dihitung per barang dan dibulatkan ke rupiah', () => {
   assert.deepEqual(calculateCommission(1000000, 'KCL'), { rate: 0.0005, amount: 500 });
   assert.deepEqual(calculateCommission(1000000, 'NPK'), { rate: 0.002, amount: 2000 });
+  assert.deepEqual(calculateCommission(1000000, 'KCL', { isCbd: true }), { rate: 0.001, amount: 1000 });
+  assert.deepEqual(calculateCommission(1000000, 'NPK', { isCbd: true }), { rate: 0.0025, amount: 2500 });
 });
 
 test('komisi per barang disesuaikan proporsional saat faktur mendapat diskon', () => {
