@@ -7,7 +7,7 @@ const SPECIAL_PRODUCT_PATTERNS = [
   /\bTSP\b/i,
 ];
 
-export const CBD_BONUS_RATE = 0.0005;
+export const CBD_BONUS_RATE = 0;
 
 export function getCommissionRate(productName = '', { isCbd = false } = {}) {
   const base = SPECIAL_PRODUCT_PATTERNS.some((pattern) => pattern.test(String(productName))) ? 0.0005 : 0.002;
