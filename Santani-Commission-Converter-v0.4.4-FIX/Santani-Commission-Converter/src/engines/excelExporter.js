@@ -565,7 +565,7 @@ export async function exportCommissionWorkbook(data) {
   setPage(summarySheet, data.salesName);
   summarySheet.headerFooter = {};
   Object.assign(summarySheet.pageSetup, { printArea: `A1:${lastCol}${summarySheet.rowCount}`,
-    fitToHeight: 1, horizontalCentered: true, blackAndWhite: true, showGridLines: false });
+    fitToHeight: 1, horizontalCentered: true, verticalCentered: true, blackAndWhite: true, showGridLines: false });
 
   return wb.xlsx.writeBuffer();
                                                                      }
