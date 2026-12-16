@@ -81,6 +81,7 @@ function JapanScenery() {
 }
 
 export default function App() {
+  const [summaryMonth, setSummaryMonth] = useState('all');
   const fileInput = useRef(null);
   const [file, setFile] = useState(null);
   const [salesName, setSalesName] = useState('');
@@ -360,8 +361,23 @@ export default function App() {
     ...(parsedData?.detectedSalesNames || []),
     ...rawReports.flatMap((r) => r.detectedSalesNames || []),
   ].filter(Boolean))];
-  const summaryMonthTotals = activeMonthIdxs.map((_, idx) => summaryRows.reduce((s, r) => s + r.vals[idx], 0));
+  const selectedMonth = activeMonthIdxs.includes(Number(summaryMonth)) ? summaryMonth : 'all';
+  const months = selectedMonth === 'all' ? activeMonthIdxs : [Number(selectedMonth)];
+  const period = selectedMonth === 'all' ? periodSummaryLabel : MONTH_SHORTS[selectedMonth] + ' ' + yearLabel;
+  const displaySummaryRows = selectedMonth === 'all' ? summaryRows : summaryRows
+    .slice(0, 1 + Number(monthlyFaCounts[selectedMonth] || 1))
+    .map(row => ({ ...row, vals: [row.vals[activeMonthIdxs.indexOf(Number(selectedMonth))]] }));
+  const summaryMonthTotals = months.map((_, idx) => displaySummaryRows.reduce((s, r) => s + r.vals[idx], 0));
   const summaryGrandTotal = summaryMonthTotals.reduce((a, b) => a + b, 0);
+
+  function printSummary() {
+    const report = document.querySelector('.arfa-summary-wrap').cloneNode(true);
+    report.id = 'commission-print';
+    report.querySelector('.subsection-heading').remove();
+    report.querySelector('.summary-controls').remove();
+    document.body.appendChild(report);
+    try { window.print(); } finally { report.remove(); }
+  }
 
   return (
     <div className="app-shell">
@@ -620,8 +636,16 @@ export default function App() {
           </div>
 
           <div className="arfa-summary-wrap">
+            <div className="summary-controls">
+              <label>Periode rekap <select value={selectedMonth} onChange={event => setSummaryMonth(event.target.value)}>
+                <option value="all">Semua bulan</option>
+                {activeMonthIdxs.map(m => <option key={m} value={m}>{MONTH_SHORTS[m]} {yearLabel}</option>)}
+              </select></label>
+              <button type="button" onClick={printSummary}>Cetak rincian komisi</button>
+            </div>
+            <h2 className="paper-title">RINCIAN TOTAL KOMISI AR REGION {summaryRows[0].label.replace(/ \(AR\)$/, '')} PER {period.toUpperCase()}</h2>
             <div className="subsection-heading">
-              <h3><span className="mini-leaf">✿</span> Summary Rincian Total Komisi AR & FA ({periodSummaryLabel})</h3>
+              <h3><span className="mini-leaf">✿</span> Summary Rincian Total Komisi AR & FA ({period})</h3>
               <small>Total Periode: {rupiah(summaryGrandTotal)}</small>
             </div>
             <div className="table-scroll">
@@ -629,12 +653,12 @@ export default function App() {
                 <thead>
                   <tr>
                     <th>SALES, AGRO & FA</th>
-                    {activeMonthIdxs.map((m) => <th key={m} className="numeric">{MONTH_SHORTS[m]}</th>)}
+                    {months.map((m) => <th key={m} className="numeric">{MONTH_SHORTS[m]}</th>)}
                     <th className="numeric">TOTAL KOMISI</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {summaryRows.map((row) => (
+                  {displaySummaryRows.map((row) => (
                     <tr key={row.label}>
                       <td className="mono">{row.label}</td>
                       {row.vals.map((v, i) => <td key={i} className="numeric">{v ? rupiah(v) : '—'}</td>)}
