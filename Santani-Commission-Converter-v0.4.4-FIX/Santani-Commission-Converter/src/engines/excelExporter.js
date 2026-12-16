@@ -471,18 +471,15 @@ export async function exportCommissionWorkbook(data) {
 
   summarySheet.mergeCells(`A1:${lastCol}1`);
   summarySheet.getCell('A1').value = `RINCIAN TOTAL KOMISI AR REGION ${salesUpper} PER ${periodTitle}`;
-  styleTitle(summarySheet.getRow(1), 15);
-  summarySheet.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
-
-  summarySheet.mergeCells(`A2:${lastCol}2`);
-  summarySheet.getCell('A2').value = 'Dashboard otomatis terhubung ke rincian per bulan di Sheet4 - Pembagian AR-FA.';
-  summarySheet.getCell('A2').font = { italic: true, color: { argb: 'FF617367' }, size: 9 };
-  summarySheet.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
-  summarySheet.addRow([]);
+  const title = summarySheet.getCell('A1');
+  title.font = { name: 'Arial', size: 14, bold: true };
+  title.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  summarySheet.getRow(1).height = 44;
+  summarySheet.getRow(2).height = 8;
 
   const activeMonthLabels = activeMonths.map((m) => monthShorts[m]);
   const dashHeader = summarySheet.addRow(['SALES, AGRO & FA', ...activeMonthLabels, 'TOTAL KOMISI']);
-  styleHeader(dashHeader);
+  dashHeader.height = 28;
 
   const firstDashRow = summarySheet.rowCount + 1;
   const dashRows = [
@@ -528,7 +525,21 @@ export async function exportCommissionWorkbook(data) {
   dashTotalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightGreen}` } };
   dashTotalRow.getCell(totalColIdx).value = { formula: `SUM(${lastCol}${firstDashRow}:${lastCol}${lastDashRow})`, result: grandDashTotal };
   dashTotalRow.getCell(totalColIdx).numFmt = moneyFormat;
-  addBottomBorders(summarySheet, firstDashRow, lastDashRow, totalColIdx);
+  const thin = { style: 'thin', color: { argb: 'FF000000' } };
+  const heavy = { ...thin, style: 'medium' };
+  for (const row of [dashHeader, ...dashRows, dashTotalRow]) {
+    const header = row === dashHeader;
+    const total = row === dashTotalRow;
+    for (let col = 1; col <= totalColIdx; col++) {
+      const cell = row.getCell(col);
+      cell.font = { name: 'Arial', size: 10, bold: header || total || col === totalColIdx };
+      cell.fill = { type: 'pattern', pattern: 'none' };
+      cell.border = { left: col === 1 ? heavy : thin, right: col === totalColIdx ? heavy : thin,
+        top: header || total ? heavy : thin, bottom: total ? heavy : thin };
+      cell.alignment = { horizontal: header ? 'center' : col === 1 ? 'left' : 'right', vertical: 'middle', shrinkToFit: true };
+      if (!header && col > 1) cell.numFmt = moneyFormat.replace('[Red]', '');
+    }
+  }
 
   summarySheet.addRow([]);
   const sumSigTopVals = Array(totalColIdx).fill('');
@@ -544,13 +555,17 @@ export async function exportCommissionWorkbook(data) {
   const sumSigBot = summarySheet.addRow(sumSigBotVals);
   sumSigBot.font = { bold: true, underline: true, size: 10, color: { argb: `FF${green}` } };
 
+  sumSigTop.font = { name: 'Arial', size: 9 };
+  sumSigBot.font = { name: 'Arial', size: 10, bold: true, underline: true };
   summarySheet.columns = [
+    { width: 36 },
+    ...activeMonths.map(() => ({ width: activeMonths.length === 1 ? 31 : 18 })),
     { width: 28 },
-    ...activeMonths.map(() => ({ width: 17 })),
-    { width: 20 },
   ];
-  summarySheet.pageSetup.printArea = `A1:${lastCol}${summarySheet.rowCount}`;
   setPage(summarySheet, data.salesName);
+  summarySheet.headerFooter = {};
+  Object.assign(summarySheet.pageSetup, { printArea: `A1:${lastCol}${summarySheet.rowCount}`,
+    fitToHeight: 1, horizontalCentered: true, blackAndWhite: true, showGridLines: false });
 
   return wb.xlsx.writeBuffer();
                                                                      }
