@@ -368,11 +368,15 @@ export async function exportCommissionWorkbook(data) {
 
   split.mergeCells('A1:H1');
   split.getCell('A1').value = `PEMBAGIAN KOMISI AR REGION ${salesUpper} (${periodTitle})`;
-  styleTitle(split.getRow(1), 15);
-  split.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+  split.getRow(1).height = 28;
+  split.getCell('A1').font = { name: 'Arial', bold: true, size: 15 };
+  split.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle', shrinkToFit: true };
   split.mergeCells('A2:H2');
-  split.getCell('A2').value = 'Rincian per bulan aktif. Ubah "Jumlah FA" (1-5) atau "Porsi" (%) di masing-masing bulan.';
-  split.getCell('A2').font = { italic: true, color: { argb: 'FF617367' }, size: 9 };
+  split.getCell('A2').value = 'AR menerima 60%. Sisa 40% dibagi rata kepada FA aktif setiap bulan.';
+  split.getCell('A2').font = { name: 'Arial', size: 10 };
+  const line = style => ({ style, color: { argb: 'FF000000' } });
+  const edge = line('medium'), grid = line('thin');
+  const gray = hex => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + hex.repeat(3) } });
   split.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
   split.addRow([]);
 
@@ -385,8 +389,12 @@ export async function exportCommissionWorkbook(data) {
     const part = parts[m];
     const titleRow = split.addRow([`TOTAL KOMISI AR REGION ${salesUpper} PER ${monthFulls[m]} ${yearLabel}`]);
     split.mergeCells(`A${titleRow.number}:H${titleRow.number}`);
-    titleRow.font = { bold: true, size: 11, color: { argb: `FF${green}` } };
-    titleRow.alignment = { horizontal: 'center', vertical: 'middle' };
+    titleRow.height = 24;
+    const title = titleRow.getCell(1);
+    title.font = { name: 'Arial', bold: true, size: 11 };
+    title.alignment = { horizontal: 'center', vertical: 'middle', shrinkToFit: true };
+    title.fill = gray('DD');
+    title.border = { top: edge, bottom: grid, left: edge, right: edge };
 
     const hdr = split.addRow(['No.', 'Nama', 'Jabatan', 'Total Komisi Bulan', 'X', 'Porsi', 'Jumlah FA', 'Nilai Komisi (Rp)']);
     styleHeader(hdr);
@@ -421,35 +429,48 @@ export async function exportCommissionWorkbook(data) {
     const porsiSum = 1, commSum = mTotal;
     const rTot = split.addRow(['', 'TOTAL', '', '', '', { formula: `SUM(F${arRowNum}:F${lastFaRowNum})`, result: porsiSum }, '', { formula: `SUM(H${arRowNum}:H${lastFaRowNum})`, result: commSum }]);
 
-    [rAr, ...faRows].forEach((r) => {
-      r.height = 19;
-      r.getCell(4).numFmt = moneyFormat;
-      r.getCell(5).alignment = { horizontal: 'center' };
-      r.getCell(6).numFmt = '0.00%';
-      r.getCell(8).numFmt = moneyFormat;
+    [hdr, rAr, ...faRows, rTot].forEach(row => {
+      const header = row === hdr, total = row === rTot;
+      row.height = header ? 27 : total ? 23 : 21;
+      for (let col = 1; col <= 8; col++) {
+        const cell = row.getCell(col);
+        cell.font = { name: 'Arial', size: 10, bold: header || total || col === 8,
+          color: { argb: 'FF000000' } };
+        cell.fill = gray(header ? '99' : total ? (col === 8 ? '99' : 'BB') : col === 8 ? 'E0' : 'FF');
+        cell.border = { top: total ? edge : grid, bottom: total || header ? edge : grid,
+          left: col === 1 || col === 8 ? edge : grid, right: col >= 7 ? edge : grid };
+        cell.alignment = { vertical: 'middle', horizontal: header ? 'center' :
+          col === 2 ? 'left' : [4,8].includes(col) ? 'right' : 'center', shrinkToFit: true };
+      }
+      if (!header) {
+        if (!total) row.getCell(4).numFmt = moneyFormat;
+        row.getCell(8).numFmt = moneyFormat;
+        row.getCell(6).numFmt = total || row === rAr ? '0%' : '"40% / '+mFaCount+'"';
+      }
     });
-    faRows.forEach(row=>{row.getCell(6).numFmt = '"40% / '+mFaCount+'"';});
-    rAr.getCell(7).numFmt = '0';
-    rAr.getCell(7).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightGreen}` } };
-    rAr.getCell(7).font = { bold: true, color: { argb: `FF${green}` } };
-    rTot.font = { bold: true, color: { argb: `FF${green}` } };
-    rTot.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightGreen}` } };
-    rTot.getCell(6).numFmt = '0.00%';
-    rTot.getCell(8).numFmt = moneyFormat;
-    addBottomBorders(split, arRowNum, lastFaRowNum, 8);
-
-    const mSigTop = split.addRow(['', 'Dibuat oleh,', '', '', '', 'Disetujui oleh,']);
-    mSigTop.font = { size: 9, color: { argb: 'FF526458' } };
-    split.addRow([]);
-    split.addRow([]);
-    const mSigBot = split.addRow(['', 'DANDY', '', '', '', 'BP. EDY']);
-    mSigBot.font = { bold: true, underline: true, size: 10, color: { argb: `FF${green}` } };
-    split.addRow([]);
+    for (const [left, right, label, signer] of [['A','D','Dibuat oleh,','DANDY'],['E','H','Disetujui oleh,','BP. EDY']]) {
+      for (const [offset, value] of [[1,label],[2,signer]]) {
+        const n = rTot.number + offset;
+        split.mergeCells(left+n+':'+right+n);
+        split.getRow(n).height = offset === 1 ? 19 : 42;
+        const cell = split.getCell(left+n);
+        cell.value = value;
+        cell.font = { name: 'Arial', size: 10, bold: offset === 2, underline: offset === 2 };
+        cell.alignment = { horizontal: 'center', vertical: 'bottom' };
+      }
+    }
+    if (m !== lastActiveM) {
+      const gap = split.addRow([]);
+      gap.height = 16;
+      if ((activeMonths.indexOf(m)+1) % 3 === 0) gap.addPageBreak();
+    }
   }
-
-  split.columns = [8, 26, 12, 20, 6, 12, 12, 20].map((width) => ({ width }));
-  split.pageSetup.printArea = `A1:H${split.rowCount}`;
+  split.columns = [6, 30, 11, 21, 5, 12, 13, 22].map(width => ({width}));
+  split.views = [{showGridLines:false}];
   setPage(split, data.salesName);
+  Object.assign(split.pageSetup, { printArea: 'A1:H'+split.rowCount, orientation: 'portrait',
+    fitToPage: false, scale: 68, fitToWidth: 0, fitToHeight: 0, horizontalCentered: true, verticalCentered: false, blackAndWhite: false,
+    showGridLines: false, margins: {...split.pageSetup.margins, top: 0.35} });
 
   const summarySheet = wb.addWorksheet('Sheet5 - Summary AR-FA');
   const totalColIdx = activeMonths.length + 2;
@@ -555,4 +576,5 @@ export async function exportCommissionWorkbook(data) {
 
   return wb.xlsx.writeBuffer();
                                                                      }
+
 
