@@ -30,15 +30,7 @@ function loadSavedPreset() {
     return null;
   }
 }
-const evenFaPercents = (count) => {
-  const c = Math.max(1, Math.min(MAX_FA, Number(count || 1)));
-  const each = Math.round((40 / c) * 100) / 100;
-  return Array.from({ length: MAX_FA }, (_, idx) => {
-    if (idx >= c) return 0;
-    if (idx === c - 1) return Math.round((40 - each * (c - 1)) * 100) / 100;
-    return each;
-  });
-};
+import { share, recipients } from './engines/share.js';
 const dateText = (value) => value ? new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }).format(value) : '—';
 const statusMeta = {
   eligible: { label: 'Lunas ≤ 70 hari', tone: 'good' },
@@ -100,34 +92,26 @@ export default function App() {
   const [multiFiles, setMultiFiles] = useState([]);
   const [rawReports, setRawReports] = useState([]);
   const [selectedSalesFilter, setSelectedSalesFilter] = useState('');
-  const [savedPreset] = useState(() => loadSavedPreset());
-  const [monthlyTotals, setMonthlyTotals] = useState(() => Array(12).fill(0));
-  const [monthlyFaCounts, setMonthlyFaCounts] = useState(() => (
-    Array.isArray(savedPreset?.monthlyFaCounts) && savedPreset.monthlyFaCounts.length === 12
-      ? savedPreset.monthlyFaCounts
-      : Array(12).fill(1)
-  ));
-  const [monthlyFaPercents, setMonthlyFaPercents] = useState(() => (
-    Array.isArray(savedPreset?.monthlyFaPercents) && savedPreset.monthlyFaPercents.length === 12
-      ? savedPreset.monthlyFaPercents
-      : Array.from({ length: 12 }, () => evenFaPercents(1))
-  ));
-  const [faNames, setFaNames] = useState(() => (
-    Array.isArray(savedPreset?.faNames) && savedPreset.faNames.length === MAX_FA
-      ? savedPreset.faNames
-      : ['FA 1', 'FA 2', 'FA 3', 'FA 4', 'FA 5']
-  ));
-
-  useEffect(() => {
+  const presetKey = PRESET_STORAGE_KEY + ':equal:' + JSON.stringify([(salesName.trim() || parsedData?.salesName || '').toUpperCase(), parsedData?.period?.year || new Date().getFullYear()]);
+  const [presets, setPresets] = useState({});
+  const preset = useMemo(() => {
+    if (presets[presetKey]) return presets[presetKey];
     try {
-      window.localStorage.setItem(
-        PRESET_STORAGE_KEY,
-        JSON.stringify({ faNames, monthlyFaCounts, monthlyFaPercents }),
-      );
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [faNames, monthlyFaCounts, monthlyFaPercents]);
+      const existing = JSON.parse(localStorage.getItem(presetKey));
+      if (existing) return existing;
+    } catch {}
+    const legacy = loadSavedPreset();
+    return {counts: legacy?.monthlyFaCounts || Array(12).fill(1),
+      names: Array.from({length:12}, () => legacy?.faNames || Array(5).fill(''))};
+  }, [presets,presetKey]);
+  const {counts:monthlyFaCounts,names:monthlyNames} = preset;
+  function savePreset(next) {
+    setPresets(old => ({...old,[presetKey]:next}));
+    try { localStorage.setItem(presetKey,JSON.stringify(next)); }
+    catch { setError('Preset hanya tersimpan selama halaman ini terbuka.'); }
+  }
+  const [monthlyTotals, setMonthlyTotals] = useState(() => Array(12).fill(0));
+  const parts = monthlyTotals.map((t,m) => share(t,monthlyFaCounts[m],m,monthlyNames[m]));
 
   const data = useMemo(() => parsedData ? { ...parsedData, salesName: salesName.trim() || parsedData.salesName || 'Nama sales belum diisi' } : null, [parsedData, salesName]);
   const detailRows = useMemo(() => data?.eligibleInvoices.flatMap((invoice) => invoice.products.map((product) => ({
@@ -228,14 +212,7 @@ export default function App() {
   }
 
   function resetFaPreset() {
-    setFaNames(['FA 1', 'FA 2', 'FA 3', 'FA 4', 'FA 5']);
-    setMonthlyFaCounts(Array(12).fill(1));
-    setMonthlyFaPercents(Array.from({ length: 12 }, () => evenFaPercents(1)));
-    try {
-      window.localStorage.removeItem(PRESET_STORAGE_KEY);
-    } catch {
-      // ignore
-    }
+    savePreset({counts:Array(12).fill(1),names:Array.from({length:12},()=>Array(5).fill(''))});
     setSuccess('Preset FA dikembalikan ke default (1 FA · 40%).');
   }
 
@@ -262,14 +239,14 @@ export default function App() {
             ...singleReport,
             salesName: salesName.trim() || singleReport.salesName || data.salesName,
             includeArFaSheets: isLast,
-            arFaConfig: { monthlyTotals, monthlyFaCounts, monthlyFaPercents, faNames },
+            arFaConfig: { monthlyTotals, monthlyFaCounts, monthlyNames },
           });
           triggerDownload(buffer, singleReport);
           if (!isLast) await new Promise((r) => window.setTimeout(r, 350));
         }
         setSuccess(`Berhasil membuat ${rawReports.length} file Excel per bulan (rincian & summary AR-FA ada di file bulan terakhir).`);
       } else {
-        const workbookData = { ...data, includeArFaSheets: true, arFaConfig: { monthlyTotals, monthlyFaCounts, monthlyFaPercents, faNames } };
+        const workbookData = { ...data, includeArFaSheets: true, arFaConfig: { monthlyTotals, monthlyFaCounts, monthlyNames } };
         const buffer = await exportCommissionWorkbook(workbookData);
         triggerDownload(buffer, data);
         setSuccess('Laporan Excel berhasil dibuat. Periksa Sheet3 untuk catatan validasi.');
@@ -331,10 +308,7 @@ export default function App() {
   const activeMonthIdxs = nonZeroMonthIdxs.length > 0
     ? nonZeroMonthIdxs
     : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-  const maxActiveFa = Math.max(
-    1,
-    ...activeMonthIdxs.map((m) => Math.max(1, Math.min(MAX_FA, Number(monthlyFaCounts[m] || 1)))),
-  );
+
   const yearLabel = data?.period?.year || new Date().getFullYear();
   const periodSummaryLabel = nonZeroMonthIdxs.length === 1
     ? `${MONTH_SHORTS[activeMonthIdxs[0]]} ${yearLabel}`
@@ -342,21 +316,7 @@ export default function App() {
       ? `${MONTH_SHORTS[activeMonthIdxs[0]]} s/d ${MONTH_SHORTS[activeMonthIdxs[activeMonthIdxs.length - 1]]} ${yearLabel}`
       : `Jan s/d Des ${yearLabel}`;
 
-  const summaryRows = [
-    {
-      label: `${(salesName.trim() || parsedData?.salesName || 'AR').toUpperCase()} (AR)`,
-      vals: activeMonthIdxs.map((m) => Math.round((monthlyTotals[m] || 0) * 0.6)),
-    },
-    ...Array.from({ length: maxActiveFa }, (_, faIdx) => ({
-      label: `${(faNames[faIdx] || `FA ${faIdx + 1}`).toUpperCase()} (FA)`,
-      vals: activeMonthIdxs.map((m) => {
-        const t = monthlyTotals[m] || 0;
-        const c = Math.max(1, Math.min(MAX_FA, Number(monthlyFaCounts[m] || 1)));
-        const pct = (monthlyFaPercents[m]?.[faIdx] ?? evenFaPercents(c)[faIdx]) || 0;
-        return faIdx < c ? Math.round((t * pct) / 100) : 0;
-      }),
-    })),
-  ];
+  const arLabel = (salesName.trim() || parsedData?.salesName || 'AR').toUpperCase() + ' (AR)';
   const detectedSalesOptions = [...new Set([
     ...(parsedData?.detectedSalesNames || []),
     ...rawReports.flatMap((r) => r.detectedSalesNames || []),
@@ -364,9 +324,8 @@ export default function App() {
   const selectedMonth = activeMonthIdxs.includes(Number(summaryMonth)) ? summaryMonth : 'all';
   const months = selectedMonth === 'all' ? activeMonthIdxs : [Number(selectedMonth)];
   const period = selectedMonth === 'all' ? periodSummaryLabel : MONTH_SHORTS[selectedMonth] + ' ' + yearLabel;
-  const displaySummaryRows = selectedMonth === 'all' ? summaryRows : summaryRows
-    .slice(0, 1 + Number(monthlyFaCounts[selectedMonth] || 1))
-    .map(row => ({ ...row, vals: [row.vals[activeMonthIdxs.indexOf(Number(selectedMonth))]] }));
+  const displaySummaryRows = [{label:arLabel,vals:months.map(m=>parts[m].ar)},
+    ...recipients(parts,months).map(r=>({label:r.name+' (FA)',vals:r.vals}))];
   const summaryMonthTotals = months.map((_, idx) => displaySummaryRows.reduce((s, r) => s + r.vals[idx], 0));
   const summaryGrandTotal = summaryMonthTotals.reduce((a, b) => a + b, 0);
 
@@ -520,21 +479,9 @@ export default function App() {
             <div>
               <span className="eyebrow">DASHBOARD OTOMATIS · PEMBAGIAN AR & FA</span>
               <h2>Pembagian Komisi Per Bulan (60% AR / 40% FA)</h2>
-              <p>Nominal otomatis terisi dari hasil perhitungan, mendukung hingga 5 FA dengan persentase yang bisa diatur manual (total FA 40%).</p>
+              <p>Pilih 1–5 FA per bulan dan isi nama yang sama secara konsisten. Jatah 40% dibagi rata. Sisa rupiah bergilir setiap bulan mengikuti urutan abjad nama FA. Nama dan jumlah FA tersimpan di browser per AR dan tahun.</p>
             </div>
-            <div className="fa-names-bar">
-              {faNames.map((name, idx) => (
-                <label key={idx} className="fa-name-chip">
-                  <span>FA {idx + 1}</span>
-                  <input
-                    value={name}
-                    onChange={(e) => setFaNames((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))}
-                    placeholder={`FA ${idx + 1}`}
-                    maxLength={40}
-                  />
-                </label>
-              ))}
-            </div>
+
           </div>
 
           <div className="table-scroll">
@@ -542,23 +489,18 @@ export default function App() {
               <thead>
                 <tr>
                   <th>Bulan</th>
-                  <th>Total Komisi (Rp)</th>
+                  <th>Sisa komisi (Rp)</th>
                   <th>Jumlah FA</th>
                   <th>Total FA</th>
                   <th>{salesName.trim() || parsedData?.salesName || 'AR'} (60%)</th>
-                  {faNames.map((name, idx) => (
-                    <th key={idx} className="numeric">{name || `FA ${idx + 1}`}</th>
-                  ))}
+                  {Array.from({length:MAX_FA},(_,i)=><th key={i}>FA {i+1}</th>)}
                 </tr>
               </thead>
               <tbody>
                 {MONTH_FULLS.map((mName, m) => {
                   const total = monthlyTotals[m] || 0;
                   const faCount = Math.max(1, Math.min(MAX_FA, Number(monthlyFaCounts[m] || 1)));
-                  const pcts = monthlyFaPercents[m] || evenFaPercents(faCount);
-                  const faPctSum = pcts.slice(0, faCount).reduce((a, b) => a + Number(b || 0), 0);
-                  const isPctOk = Math.abs(faPctSum - 40) < 0.05;
-                  const arShare = Math.round(total * 0.6);
+                  const {ar:arShare,pool,values,labels} = parts[m];
                   return (
                     <tr key={mName}>
                       <td className="mono">{mName}</td>
@@ -581,8 +523,7 @@ export default function App() {
                           value={faCount}
                           onChange={(e) => {
                             const count = Number(e.target.value);
-                            setMonthlyFaCounts((prev) => prev.map((v, i) => (i === m ? count : v)));
-                            setMonthlyFaPercents((prev) => prev.map((row, i) => (i === m ? evenFaPercents(count) : row)));
+                            savePreset({...preset,counts:monthlyFaCounts.map((v,i)=>i===m?count:v)});
                           }}
                         >
                           <option value={1}>1 FA</option>
@@ -593,36 +534,23 @@ export default function App() {
                         </select>
                       </td>
                       <td>
-                        <span className={`fa-pct-badge ${isPctOk ? 'ok' : 'warn'}`}>
-                          {Number(faPctSum.toFixed(2)).toString().replace('.', ',')}%
-                        </span>
+                        <span className="fa-pct-badge ok">40% ÷ {faCount}</span>
+                        <div>{rupiah(pool)}</div>
                       </td>
                       <td className="numeric strong-number">{rupiah(arShare)}</td>
                       {[0, 1, 2, 3, 4].map((faIdx) => {
                         if (faIdx >= faCount) {
                           return <td key={faIdx} className="numeric"><span className="muted-dash">—</span></td>;
                         }
-                        const pct = Number(pcts[faIdx] || 0);
-                        const faVal = Math.round((total * pct) / 100);
+                        const faVal = values[faIdx];
                         return (
                           <td key={faIdx} className="numeric">
                             <div className="fa-cell-box">
-                              <label className="fa-pct-wrap">
-                                <input
-                                  className="percent-input"
-                                  type="number"
-                                  min="0"
-                                  max="40"
-                                  step="0.5"
-                                  value={pct}
-                                  onChange={(e) => {
-                                    const raw = Number(e.target.value);
-                                    const clamped = Number.isNaN(raw) ? 0 : Math.max(0, Math.min(40, raw));
-                                    setMonthlyFaPercents((prev) => prev.map((row, i) => (i === m ? row.map((v, j) => (j === faIdx ? clamped : v)) : row)));
-                                  }}
-                                />
-                                <span>%</span>
-                              </label>
+                              <input className="numeric-input" style={{width:125,textAlign:'left'}} maxLength={40}
+                                aria-label={mName+' FA '+(faIdx+1)} placeholder={'FA '+(faIdx+1)}
+                                value={monthlyNames[m][faIdx]}
+                                onChange={e=>savePreset({...preset,names:monthlyNames.map((row,k)=>k!==m?row:row.map((v,i)=>i===faIdx?e.target.value:v))})}/>
+                              {labels.indexOf(labels[faIdx])!==faIdx && <small role="alert">Nama sama dijumlahkan</small>}
                               <small>{rupiah(faVal)}</small>
                             </div>
                           </td>
@@ -643,7 +571,7 @@ export default function App() {
               </select></label>
               <button type="button" onClick={printSummary}>Cetak rincian komisi</button>
             </div>
-            <h2 className="paper-title">RINCIAN TOTAL KOMISI AR REGION {summaryRows[0].label.replace(/ \(AR\)$/, '')} PER {period.toUpperCase()}</h2>
+            <h2 className="paper-title">RINCIAN TOTAL KOMISI AR REGION {arLabel.replace(/ \(AR\)$/, '')} PER {period.toUpperCase()}</h2>
             <div className="subsection-heading">
               <h3><span className="mini-leaf">✿</span> Summary Rincian Total Komisi AR & FA ({period})</h3>
               <small>Total Periode: {rupiah(summaryGrandTotal)}</small>
@@ -752,7 +680,7 @@ export default function App() {
             <div className="tool-card">
               <div className="tool-card-head">
                 <b>2. Deteksi Multi-Sales &amp; Preset FA Otomatis</b>
-                <small>Filter otomatis bila file berisi lebih dari satu nama sales, dan simpan nama serta porsi FA di browser.</small>
+                <small>Filter otomatis bila file berisi lebih dari satu nama sales, dan simpan nama serta jumlah FA di browser.</small>
               </div>
               <div className="sales-filter-box">
                 <label htmlFor="sales-filter-select">Filter Nama Sales Terdeteksi</label>
@@ -797,3 +725,4 @@ export default function App() {
 }
 
 function ListTabIcon() { return <span className="tab-icon-bars">☷</span>; }
+

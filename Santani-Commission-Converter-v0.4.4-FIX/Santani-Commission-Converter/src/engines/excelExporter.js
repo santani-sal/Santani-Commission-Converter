@@ -1,3 +1,4 @@
+import {share, recipients} from './share.js';
 import ExcelJS from 'exceljs';
 
 const moneyFormat = '"Rp" #,##0;[Red]("Rp" #,##0);-';
@@ -331,20 +332,6 @@ export async function exportCommissionWorkbook(data) {
   const faCounts = Array.isArray(arFa.monthlyFaCounts) && arFa.monthlyFaCounts.length === 12
     ? arFa.monthlyFaCounts
     : Array(12).fill(1);
-  const defaultEvenPercents = (count) => {
-    const c = Math.max(1, Math.min(maxFa, Number(count || 1)));
-    const each = Math.round((40 / c) * 100) / 100;
-    return Array.from({ length: maxFa }, (_, idx) => {
-      if (idx >= c) return 0;
-      if (idx === c - 1) return Math.round((40 - each * (c - 1)) * 100) / 100;
-      return each;
-    });
-  };
-  const faPercents = Array.isArray(arFa.monthlyFaPercents) && arFa.monthlyFaPercents.length === 12
-    ? arFa.monthlyFaPercents.map((row, m) => (
-      Array.isArray(row) && row.length >= maxFa ? row.slice(0, maxFa).map((v) => Number(v || 0)) : defaultEvenPercents(faCounts[m])
-    ))
-    : Array.from({ length: 12 }, (_, m) => defaultEvenPercents(faCounts[m]));
 
   const monthlyTotals = Array.isArray(arFa.monthlyTotals) && arFa.monthlyTotals.length === 12
     ? arFa.monthlyTotals.map((v) => Number(v || 0))
@@ -370,10 +357,9 @@ export async function exportCommissionWorkbook(data) {
     const fallbackIdx = monthFulls.findIndex((m) => String(data.period?.month || '').toUpperCase() === m);
     activeMonths = [fallbackIdx >= 0 ? fallbackIdx : 0];
   }
-  const activeFaMax = Math.max(
-    1,
-    ...activeMonths.map((m) => Math.max(1, Math.min(maxFa, Number(faCounts[m] || 1)))),
-  );
+  const parts = monthlyTotals.map((t,m)=>share(t,faCounts[m],m,arFa.monthlyNames?.[m] || faNames));
+  const people = recipients(parts,activeMonths);
+  const activeFaMax = people.length;
   const firstActiveM = activeMonths[0];
   const lastActiveM = activeMonths[activeMonths.length - 1];
   const periodTitle = activeMonths.length === 1
@@ -391,12 +377,12 @@ export async function exportCommissionWorkbook(data) {
   split.addRow([]);
 
   const arRefs = [];
-  const faRefs = Array.from({ length: activeFaMax }, () => []);
+  const faRefs = Array.from({length:12},()=>new Map());
 
   for (const m of activeMonths) {
-    const mTotal = monthlyTotals[m];
+    const mTotal = Math.round(monthlyTotals[m]);
     const mFaCount = Math.max(1, Math.min(maxFa, Number(faCounts[m] || 1)));
-    const mPcts = faPercents[m];
+    const part = parts[m];
     const titleRow = split.addRow([`TOTAL KOMISI AR REGION ${salesUpper} PER ${monthFulls[m]} ${yearLabel}`]);
     split.mergeCells(`A${titleRow.number}:H${titleRow.number}`);
     titleRow.font = { bold: true, size: 11, color: { argb: `FF${green}` } };
@@ -406,33 +392,33 @@ export async function exportCommissionWorkbook(data) {
     styleHeader(hdr);
 
     const arRowNum = split.rowCount + 1;
-    const lastFaRowNum = arRowNum + activeFaMax;
+    const lastFaRowNum = arRowNum + mFaCount;
 
     const rAr = split.addRow([1, `${salesUpper} (AR)`, 'AR', mTotal, 'X', 0.6, mFaCount, { formula: `ROUND(D${arRowNum}*F${arRowNum},0)`, result: Math.round(mTotal * 0.6) }]);
     arRefs.push(`'Sheet4 - Pembagian AR-FA'!H${arRowNum}`);
 
     const faRows = [];
-    for (let i = 0; i < activeFaMax; i += 1) {
+    for (let i = 0; i < mFaCount; i++) {
       const rNum = arRowNum + 1 + i;
-      const pct = i < mFaCount ? Number(mPcts[i] || 0) : 0;
-      const porsi = pct / 100;
-      const val = Math.round(mTotal * porsi);
+      const pool = '(D'+arRowNum+'-H'+arRowNum+')';
+      const val = part.values[i];
       const rFa = split.addRow([
         i + 2,
-        `${faNames[i] || `FA ${i + 1}`} (FA)`,
+        part.labels[i]+' (FA)',
         'FA',
         { formula: `D${arRowNum}`, result: mTotal },
         'X',
-        porsi,
-        '',
-        { formula: `ROUND(D${rNum}*F${rNum},0)`, result: val },
+        {formula:'40%/'+mFaCount,result:0.4/mFaCount},
+        mFaCount,
+        {formula:`INT(${pool}/${mFaCount})+IF(MOD(${pool},${mFaCount})>${part.ranks[i]},1,0)`,result:val},
       ]);
       faRows.push(rFa);
-      faRefs[i].push(`'Sheet4 - Pembagian AR-FA'!H${rNum}`);
+      const refs = faRefs[m].get(part.labels[i]) || [];
+      refs.push(`'Sheet4 - Pembagian AR-FA'!H${rNum}`);
+      faRefs[m].set(part.labels[i],refs);
     }
 
-    const porsiSum = 0.6 + mPcts.slice(0, mFaCount).reduce((s, p) => s + Number(p || 0) / 100, 0);
-    const commSum = Math.round(mTotal * 0.6) + mPcts.slice(0, mFaCount).reduce((s, p) => s + Math.round(mTotal * (Number(p || 0) / 100)), 0);
+    const porsiSum = 1, commSum = mTotal;
     const rTot = split.addRow(['', 'TOTAL', '', '', '', { formula: `SUM(F${arRowNum}:F${lastFaRowNum})`, result: porsiSum }, '', { formula: `SUM(H${arRowNum}:H${lastFaRowNum})`, result: commSum }]);
 
     [rAr, ...faRows].forEach((r) => {
@@ -442,6 +428,7 @@ export async function exportCommissionWorkbook(data) {
       r.getCell(6).numFmt = '0.00%';
       r.getCell(8).numFmt = moneyFormat;
     });
+    faRows.forEach(row=>{row.getCell(6).numFmt = '"40% / '+mFaCount+'"';});
     rAr.getCell(7).numFmt = '0';
     rAr.getCell(7).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightGreen}` } };
     rAr.getCell(7).font = { bold: true, color: { argb: `FF${green}` } };
@@ -484,7 +471,7 @@ export async function exportCommissionWorkbook(data) {
   const firstDashRow = summarySheet.rowCount + 1;
   const dashRows = [
     summarySheet.addRow([`${salesUpper} (AR)`]),
-    ...Array.from({ length: activeFaMax }, (_, i) => summarySheet.addRow([`${faNames[i] || `FA ${i + 1}`} (FA)`])),
+    ...people.map(p=>summarySheet.addRow([p.name+' (FA)'])),
   ];
   const lastDashRow = firstDashRow + activeFaMax;
   const dashTotalRow = summarySheet.addRow(['TOTAL']);
@@ -494,19 +481,16 @@ export async function exportCommissionWorkbook(data) {
     const m = activeMonths[idx];
     const colIdx = idx + 2;
     const colLetter = String.fromCharCode(64 + colIdx);
-    const mTotal = monthlyTotals[m];
-    const mFaCount = Math.max(1, Math.min(maxFa, Number(faCounts[m] || 1)));
-    const mPcts = faPercents[m];
-    const arVal = Math.round(mTotal * 0.6);
+    const arVal = parts[m].ar;
     dashTotalsByRole[0] += arVal;
     dashRows[0].getCell(colIdx).value = { formula: arRefs[idx], result: arVal };
     let monthCommSum = arVal;
     for (let i = 0; i < activeFaMax; i += 1) {
-      const pct = i < mFaCount ? Number(mPcts[i] || 0) : 0;
-      const faVal = Math.round(mTotal * (pct / 100));
+      const faVal = people[i].vals[idx];
       dashTotalsByRole[i + 1] += faVal;
       monthCommSum += faVal;
-      dashRows[i + 1].getCell(colIdx).value = { formula: faRefs[i][idx], result: faVal };
+      const refs = faRefs[m].get(people[i].name);
+      dashRows[i+1].getCell(colIdx).value = refs ? {formula:refs.join('+'),result:faVal} : 0;
     }
     dashTotalRow.getCell(colIdx).value = { formula: `SUM(${colLetter}${firstDashRow}:${colLetter}${lastDashRow})`, result: monthCommSum };
     dashRows.forEach((r) => { r.getCell(colIdx).numFmt = moneyFormat; });
@@ -571,3 +555,4 @@ export async function exportCommissionWorkbook(data) {
 
   return wb.xlsx.writeBuffer();
                                                                      }
+
