@@ -533,7 +533,9 @@ export async function exportCommissionWorkbook(data) {
     for (let col = 1; col <= totalColIdx; col++) {
       const cell = row.getCell(col);
       cell.font = { name: 'Arial', size: 10, bold: header || total || col === totalColIdx };
-      cell.fill = { type: 'pattern', pattern: 'none' };
+      const shade = header || (total && col === totalColIdx) ? 'FF999999'
+        : total ? 'FFBBBBBB' : col === totalColIdx ? 'FFDDDDDD' : 'FFFFFFFF';
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: shade } };
       cell.border = { left: col === 1 ? heavy : thin, right: col === totalColIdx ? heavy : thin,
         top: header || total ? heavy : thin, bottom: total ? heavy : thin };
       cell.alignment = { horizontal: header ? 'center' : col === 1 ? 'left' : 'right', vertical: 'middle', shrinkToFit: true };
@@ -565,7 +567,7 @@ export async function exportCommissionWorkbook(data) {
   setPage(summarySheet, data.salesName);
   summarySheet.headerFooter = {};
   Object.assign(summarySheet.pageSetup, { printArea: `A1:${lastCol}${summarySheet.rowCount}`,
-    fitToHeight: 1, horizontalCentered: true, verticalCentered: false, margins: { ...summarySheet.pageSetup.margins, top: 0.58 }, blackAndWhite: true, showGridLines: false });
+    fitToHeight: 1, horizontalCentered: true, verticalCentered: false, margins: { ...summarySheet.pageSetup.margins, top: 0.58 }, blackAndWhite: false, showGridLines: false });
 
   return wb.xlsx.writeBuffer();
                                                                      }
