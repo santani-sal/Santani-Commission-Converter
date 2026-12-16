@@ -737,3 +737,31 @@ body { background: linear-gradient(135deg, #f3faf3 0%, #fff 48%, #eef8f0 100%); 
 .preset-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px; border-top: 1px dashed #dce9df; }
 .button-reset-preset { display: inline-flex; align-items: center; gap: 5px; padding: 6px 10px; border: 1px solid #dce7df; border-radius: 8px; background: #fff; color: #526458; font-size: 10px; font-weight: 700; }
 @media (max-width: 900px) { .multi-tools-grid { grid-template-columns: 1fr; padding: 0 14px 16px; } }
+
+.detail-table:is(.arfa-input-table,.arfa-summary-table){border-collapse:collapse}
+.detail-table:is(.arfa-input-table,.arfa-summary-table) :is(th,td){border:1px solid #91ab9d}
+.detail-table.arfa-summary-table tr.rate-total td{border-top:2px solid #315e49;font-weight:800}
+.summary-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between;margin:14px 0;font-size:14px}
+.summary-controls :is(select,button){padding:10px 14px;border:1px solid #739583;border-radius:8px;background:white;color:#173c29;font:inherit;cursor:pointer}
+.summary-controls button{background:#125436;color:white;font-weight:bold}
+.paper-title,#commission-print{display:none}
+@media print{
+ body:has(#commission-print) > :not(#commission-print){display:none!important}
+ body:has(#commission-print){margin:0;padding:0;background:white;min-width:0}
+ @page commission{size:A4 landscape;margin:13mm}
+ #commission-print{page:commission;display:block;margin:0 auto;padding:0;border:0;width:100%;font:10pt Arial;break-inside:avoid}
+ #commission-print *{color:black!important;background:white!important;box-shadow:none;position:static}
+ #commission-print h2{display:block;text-align:center;font:bold 15pt Arial;margin:0 0 5mm}
+ #commission-print .table-scroll{overflow:visible;border:0;border-radius:0;max-height:none}
+ #commission-print table{width:100%;min-width:0;border:1.3pt solid black;border-collapse:collapse;table-layout:auto}
+ #commission-print :is(td,th){width:auto;min-width:0;max-width:none;border:.8pt solid black;padding:2mm 1mm;font:10pt Arial;text-align:right;white-space:nowrap;letter-spacing:0}
+ #commission-print td:first-child{text-align:left;white-space:normal;overflow-wrap:anywhere;width:30%}
+ #commission-print th{text-align:center;font-weight:bold;padding-block:3mm}
+ #commission-print tr.rate-total td{border-top:1.5pt solid black;font-weight:bold}
+ #commission-print td:last-child{font-weight:bold}
+ #commission-print table:has(th:nth-child(7)) :is(td,th){font-size:8pt;padding-inline:.5mm}
+ #commission-print table:has(th:nth-child(7)) td:first-child{width:16%}
+ #commission-print .summary-signatures{display:flex;justify-content:space-between;padding:0 1mm;border:0;margin-top:6mm}
+ #commission-print .summary-signatures>div{width:33%;gap:15mm}
+ #commission-print table:has(th:nth-child(11)) :is(td,th){font-size:7pt;padding-inline:.3mm}
+}
