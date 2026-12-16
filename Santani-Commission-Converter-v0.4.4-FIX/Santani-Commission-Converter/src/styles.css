@@ -766,3 +766,11 @@ body { background: linear-gradient(135deg, #f3faf3 0%, #fff 48%, #eef8f0 100%); 
  #commission-print .summary-signatures>div{width:33%;gap:15mm}
  #commission-print table:has(th:nth-child(11)) :is(td,th){font-size:7pt;padding-inline:.3mm}
 }
+
+@media print {
+ #commission-print :is(th,td){-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ #commission-print th{background:#999!important}
+ #commission-print td:last-child{background:#ddd!important}
+ #commission-print tr.rate-total td{background:#bbb!important}
+ #commission-print tr.rate-total td:last-child{background:#999!important}
+}
