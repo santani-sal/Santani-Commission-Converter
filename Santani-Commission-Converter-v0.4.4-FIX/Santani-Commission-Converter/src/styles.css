@@ -749,10 +749,11 @@ body { background: linear-gradient(135deg, #f3faf3 0%, #fff 48%, #eef8f0 100%); 
  body:has(#commission-print) > :not(#commission-print){display:none!important}
  body:has(#commission-print){margin:0;padding:0;background:white;min-width:0}
  @page commission{size:A4 landscape;margin:13mm}
- #commission-print{page:commission;display:block;margin:0 auto;padding:0;border:0;width:100%;font:10pt Arial;break-inside:avoid}
+ #commission-print{page:commission;display:flex;flex-direction:column;justify-content:center;height:183.5mm;background:white;margin:0 auto;padding:0;border:0;width:100%;max-width:270mm;font:10pt Arial;break-inside:avoid}
  #commission-print *{color:black!important;background:white!important;box-shadow:none;position:static}
  #commission-print h2{display:block;text-align:center;font:bold 15pt Arial;margin:0 0 5mm}
  #commission-print .table-scroll{overflow:visible;border:0;border-radius:0;max-height:none}
+ #commission-print:not(:has(th:nth-child(5))){max-width:204mm}
  #commission-print table{width:100%;min-width:0;border:1.3pt solid black;border-collapse:collapse;table-layout:auto}
  #commission-print :is(td,th){width:auto;min-width:0;max-width:none;border:.8pt solid black;padding:2mm 1mm;font:10pt Arial;text-align:right;white-space:nowrap;letter-spacing:0}
  #commission-print td:first-child{text-align:left;white-space:normal;overflow-wrap:anywhere;width:30%}
